@@ -835,6 +835,66 @@ size = 310678
 sha256 = "e6bd64ddc12a45c8b5ac4d51160afde97fd9fcc6f3c645e50a16c44b9d8192cf"
 
 [[device]]
+id = "thrustmaster-t-16000m"
+name = "T.16000M"
+brand = "Thrustmaster"
+version = "1"
+path = "thrustmaster/t-16000m"
+
+[[device.match]]
+vid = 1103
+pid = 45322
+
+[[device.match]]
+vid = 1103
+name = "T.16000M"
+
+[[device.file]]
+path = "device.gob"
+size = 2353
+sha256 = "83955a5072d9ef03b28bd7bf7198f46cafa7baf175d64ab26471811cce281538"
+
+[[device.file]]
+path = "inputs.gob"
+size = 458
+sha256 = "adddf523bbf86cb1334e39797ce9e2a9c3b5d7ada432fe27715f45c25d112d11"
+
+[[device.file]]
+path = "views/main.png"
+size = 380158
+sha256 = "2c007c8ab4c326dca74073d2eb13162990241ac5cf3058f06a66dbbc53f4a1c5"
+
+[[device]]
+id = "thrustmaster-twcs-throttle"
+name = "TWCS Throttle"
+brand = "Thrustmaster"
+version = "1"
+path = "thrustmaster/twcs-throttle"
+
+[[device.match]]
+vid = 1103
+pid = 46727
+
+[[device.match]]
+vid = 1103
+name = "TWCS"
+
+[[device.file]]
+path = "device.gob"
+size = 1637
+sha256 = "e589ca3ff94944f01a47bb3cb00191b901473cc3d836cb270ce5c70afd1d34e0"
+
+[[device.file]]
+path = "inputs.gob"
+size = 412
+sha256 = "add041bd077184a8af5da9aa9038c8007787cd1c0d87ab7c7ccfa68d41f20d8a"
+
+[[device.file]]
+path = "views/main.png"
+size = 451526
+sha256 = "cfcd57c7af83dfaaebaac5a13ad87082947b438cea150922ec12b3acd7b1e3ee"
+
+[[device]]
 id = "virpil-cdt-aeromax-l"
 name = "CDT-AEROMAX (left)"
 brand = "VIRPIL"
