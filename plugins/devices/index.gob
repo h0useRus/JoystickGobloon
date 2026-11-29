@@ -835,6 +835,66 @@ size = 310678
 sha256 = "e6bd64ddc12a45c8b5ac4d51160afde97fd9fcc6f3c645e50a16c44b9d8192cf"
 
 [[device]]
+id = "thrustmaster-t-16000m"
+name = "T.16000M"
+brand = "Thrustmaster"
+version = "1"
+path = "thrustmaster/t-16000m"
+
+[[device.match]]
+vid = 1103
+pid = 45322
+
+[[device.match]]
+vid = 1103
+name = "T.16000M"
+
+[[device.file]]
+path = "device.gob"
+size = 2353
+sha256 = "83955a5072d9ef03b28bd7bf7198f46cafa7baf175d64ab26471811cce281538"
+
+[[device.file]]
+path = "inputs.gob"
+size = 458
+sha256 = "adddf523bbf86cb1334e39797ce9e2a9c3b5d7ada432fe27715f45c25d112d11"
+
+[[device.file]]
+path = "views/main.png"
+size = 380158
+sha256 = "2c007c8ab4c326dca74073d2eb13162990241ac5cf3058f06a66dbbc53f4a1c5"
+
+[[device]]
+id = "thrustmaster-twcs-throttle"
+name = "TWCS Throttle"
+brand = "Thrustmaster"
+version = "1"
+path = "thrustmaster/twcs-throttle"
+
+[[device.match]]
+vid = 1103
+pid = 46727
+
+[[device.match]]
+vid = 1103
+name = "TWCS"
+
+[[device.file]]
+path = "device.gob"
+size = 1637
+sha256 = "e589ca3ff94944f01a47bb3cb00191b901473cc3d836cb270ce5c70afd1d34e0"
+
+[[device.file]]
+path = "inputs.gob"
+size = 412
+sha256 = "add041bd077184a8af5da9aa9038c8007787cd1c0d87ab7c7ccfa68d41f20d8a"
+
+[[device.file]]
+path = "views/main.png"
+size = 451526
+sha256 = "cfcd57c7af83dfaaebaac5a13ad87082947b438cea150922ec12b3acd7b1e3ee"
+
+[[device]]
 id = "virpil-cdt-aeromax-l"
 name = "CDT-AEROMAX (left)"
 brand = "VIRPIL"
@@ -1137,8 +1197,8 @@ name = "Gladiator EVO OT L"
 
 [[device.file]]
 path = "device.gob"
-size = 3080
-sha256 = "79ab0c2d600c3497477e7c662f7f6e061d1b5c5e0fc0967b7bee2f3fad222429"
+size = 3081
+sha256 = "879dfe2d8ce79c2ad594c654c48b3d04a14d65f465685c268c890dc904d34bae"
 
 [[device.file]]
 path = "inputs.gob"
@@ -1189,8 +1249,8 @@ name = "Gladiator EVO R"
 
 [[device.file]]
 path = "device.gob"
-size = 2628
-sha256 = "0076614638f8ca39a1ce5fcb557984cd5816d2b0e02e027110b14a35d04f8992"
+size = 3002
+sha256 = "b16dc3270840e15ce62c66dc86dd4fa683625e43a06422681af5e28a119a1bc7"
 
 [[device.file]]
 path = "inputs.gob"

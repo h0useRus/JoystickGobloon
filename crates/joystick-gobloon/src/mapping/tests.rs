@@ -194,6 +194,23 @@ fn tags_move_and_come_off() {
 }
 
 #[test]
+fn a_dragged_tag_lines_up_with_another() {
+    let f = Folders::new("snap");
+    let mut h = harness(app(&f));
+    // The hat is at x 60: dropped a little beside that column, the trigger snaps onto it.
+    let from = spot(&h, [40.0, 30.0]);
+    let to = spot(&h, [60.5, 60.0]);
+    drag(&mut h, from, to);
+    let trigger = f
+        .manifest()
+        .controls
+        .into_iter()
+        .find(|c| c.id == "trigger")
+        .unwrap();
+    assert_eq!(trigger.at, [60.0, 60.0]);
+}
+
+#[test]
 fn new_device_from_a_picture() {
     let f = Folders::new("device");
     let mut store = Store::with(vec![f.shipped(), f.user()], f.user());

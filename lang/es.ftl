@@ -27,6 +27,8 @@ theme-light = Claro
 theme-dark = Oscuro
 theme-system = Sistema
 theme-system-tip = Seguir el modo claro u oscuro del sistema
+settings-accent = Color de acento
+settings-accent-reset = Volver al verde de Joystick Gobloon
 about-text = Ocultación de dispositivos, joysticks virtuales y asignación de entradas en una sola aplicación.
 
 # Empty states
@@ -1218,6 +1220,7 @@ map-canvas-empty = Elige un dispositivo o crea uno nuevo
 map-panel-copy = Los cambios van a tu copia en { $path }
 map-dock-hint = Pulsa un botón o mueve un eje o un hat del mando: su número aparece aquí, arrástralo al lugar de la imagen donde está ese control
 map-dock-drag = Arrastra al lugar de la imagen donde está este control; clic derecho para descartarlo
+map-snap-hint = Se alinea con otros controles · Ctrl: cuadrícula · Alt: libre
 map-tag-remove = Quitar de la imagen
 map-tag-make-hat = Convertir en hat
 map-tag-out = Sacar con una línea (o Mayús+arrastrar)

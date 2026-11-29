@@ -2125,7 +2125,7 @@ dependencies = [
 [[package]]
 name = "gob-i18n"
 version = "0.1.0"
-source = "git+https://github.com/h0useRus/gobloon-common-ui?tag=v0.6.0#12be83d9720f69bfaac78e0e923a2f3e6742cf70"
+source = "git+https://github.com/h0useRus/gobloon-common-ui?tag=v0.7.0#57652545814e880c9d63ff509cb069f15a3d879e"
 dependencies = [
  "fluent-bundle",
  "unic-langid",
@@ -2176,7 +2176,7 @@ dependencies = [
 [[package]]
 name = "gob-ui"
 version = "0.1.0"
-source = "git+https://github.com/h0useRus/gobloon-common-ui?tag=v0.6.0#12be83d9720f69bfaac78e0e923a2f3e6742cf70"
+source = "git+https://github.com/h0useRus/gobloon-common-ui?tag=v0.7.0#57652545814e880c9d63ff509cb069f15a3d879e"
 dependencies = [
  "egui 0.37.0",
  "egui-phosphor",

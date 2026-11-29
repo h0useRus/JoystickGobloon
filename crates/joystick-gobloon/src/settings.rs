@@ -46,6 +46,8 @@ pub enum UpdateChannel {
 #[serde(default)]
 pub struct Settings {
     pub theme: Theme,
+    /// Accent color (RGB) the user picked; `None` = Joystick Gobloon's green.
+    pub accent: Option<[u8; 3]>,
     pub language: String,
     /// Reopen the last profile on startup.
     pub reopen_last: bool,
@@ -390,6 +392,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::default(),
+            accent: None,
             language: gob_i18n::DEFAULT_LANG.into(),
             reopen_last: true,
             hidhide_whitelist_self: true,

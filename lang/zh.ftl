@@ -27,6 +27,8 @@ theme-light = 浅色
 theme-dark = 深色
 theme-system = 跟随系统
 theme-system-tip = 跟随系统的浅色或深色设置
+settings-accent = 强调色
+settings-accent-reset = 恢复 Joystick Gobloon 绿色
 about-text = 设备隐藏、虚拟摇杆和输入映射，集于一个应用。
 
 # Empty states
@@ -1206,6 +1208,7 @@ map-canvas-empty = 选择一个设备或新建一个
 map-panel-copy = 更改保存在您的副本中：{ $path }
 map-dock-hint = 按下控制器上的按钮或移动轴或苦力帽：它的编号会出现在这里，把它拖到图片中该控件所在的位置
 map-dock-drag = 拖到图片中该控件所在的位置；右键单击可丢弃
+map-snap-hint = 与其他控件对齐 · Ctrl：网格 · Alt：自由
 map-tag-remove = 从图片中移除
 map-tag-make-hat = 设为苦力帽
 map-tag-out = 用连线移出（或 Shift+拖动）

@@ -1,0 +1,26 @@
+wheel = "axis:dial"
+rocker = "axis:rz"
+throttle = "axis:z"
+button_1 = "button:1"
+button_2 = "button:2"
+button_3 = "button:3"
+button_4 = "button:4"
+button_5 = "button:5"
+button_6 = "button:6"
+hat_1 = "hat:1"
+
+[mini_stick]
+x = "axis:x"
+y = "axis:y"
+
+[hat_2]
+down = "button:9"
+left = "button:10"
+right = "button:8"
+up = "button:7"
+
+[hat_3]
+down = "button:13"
+left = "button:14"
+right = "button:12"
+up = "button:11"

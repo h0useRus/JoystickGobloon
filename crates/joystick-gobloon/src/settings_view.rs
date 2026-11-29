@@ -27,6 +27,8 @@ pub enum SettingsTab {
 /// Changes that need more than a field update (re-styling, reloading strings).
 pub enum Change {
     Theme(Theme),
+    /// The accent color was picked (`None` = back to the green).
+    Accent(Option<[u8; 3]>),
     Language(String),
     /// The tray icon was switched on or off.
     Tray,
@@ -594,6 +596,30 @@ fn appearance(ui: &mut egui::Ui, i18n: &I18n, settings: &Settings) -> Option<Cha
             if ui.add(button).on_hover_text(tip).clicked() && !selected {
                 change = Some(Change::Theme(theme));
             }
+        }
+    });
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(icon::PAINT_BRUSH).size(style::ICON_SIZE))
+            .on_hover_text(i18n.tr("settings-accent"));
+        let mut rgb = settings.accent.unwrap_or(style::DEFAULT_ACCENT);
+        if egui::color_picker::color_edit_button_srgb(ui, &mut rgb)
+            .on_hover_text(i18n.tr("settings-accent"))
+            .changed()
+        {
+            change = Some(Change::Accent(
+                (rgb != style::DEFAULT_ACCENT).then_some(rgb),
+            ));
+        }
+        if style::icon_button(
+            ui,
+            settings.accent.is_some(),
+            icon::ARROW_COUNTER_CLOCKWISE,
+            &i18n.tr("settings-accent-reset"),
+        )
+        .clicked()
+        {
+            change = Some(Change::Accent(None));
         }
     });
     ui.add_space(12.0);

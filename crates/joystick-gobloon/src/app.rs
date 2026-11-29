@@ -226,7 +226,7 @@ impl JoystickGobloonApp {
         i18n.set_language(&settings.language);
         // The UI language's own text (a Chinese, Korean or added language) decides the fonts.
         style::install_fonts(&cc.egui_ctx, style::has_cjk(&i18n.tr("language-name")));
-        style::apply(&cc.egui_ctx, settings.theme);
+        style::apply(&cc.egui_ctx, settings.theme, settings.accent);
         style::follow_system_theme(&cc.egui_ctx);
         // Double clicks (curve points, the hide button) follow the system's setting.
         let double_click = crate::platform::double_click_time().as_secs_f64();
@@ -2266,7 +2266,11 @@ impl JoystickGobloonApp {
         match change {
             Change::Theme(theme) => {
                 self.settings.theme = theme;
-                style::apply(ctx, theme);
+                style::apply(ctx, theme, self.settings.accent);
+            }
+            Change::Accent(accent) => {
+                self.settings.accent = accent;
+                style::apply(ctx, self.settings.theme, accent);
             }
             Change::Tray => self.update_tray(ctx),
             Change::Autostart(on) => {
