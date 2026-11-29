@@ -1208,6 +1208,7 @@ map-canvas-empty = 장치를 고르거나 새로 만드세요
 map-panel-copy = 변경 내용은 사용자 사본에 저장됩니다: { $path }
 map-dock-hint = 컨트롤러의 버튼을 누르거나 축이나 햇을 움직이세요. 여기에 번호가 나타나면 그 컨트롤이 있는 그림 위치로 끌어다 놓으세요
 map-dock-drag = 이 컨트롤이 있는 그림 위치로 끌어다 놓으세요. 오른쪽 클릭하면 버립니다
+map-snap-hint = 다른 컨트롤에 맞춰 정렬 · Ctrl: 격자 · Alt: 자유롭게
 map-tag-remove = 그림에서 제거
 map-tag-make-hat = 햇으로 만들기
 map-tag-out = 선으로 빼내기 (또는 Shift+드래그)

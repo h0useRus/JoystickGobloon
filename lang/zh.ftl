@@ -1208,6 +1208,7 @@ map-canvas-empty = 选择一个设备或新建一个
 map-panel-copy = 更改保存在您的副本中：{ $path }
 map-dock-hint = 按下控制器上的按钮或移动轴或苦力帽：它的编号会出现在这里，把它拖到图片中该控件所在的位置
 map-dock-drag = 拖到图片中该控件所在的位置；右键单击可丢弃
+map-snap-hint = 与其他控件对齐 · Ctrl：网格 · Alt：自由
 map-tag-remove = 从图片中移除
 map-tag-make-hat = 设为苦力帽
 map-tag-out = 用连线移出（或 Shift+拖动）

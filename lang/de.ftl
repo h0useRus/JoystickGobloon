@@ -1220,6 +1220,7 @@ map-canvas-empty = Wähle ein Gerät oder lege ein neues an
 map-panel-copy = Änderungen gehen in deine Kopie in { $path }
 map-dock-hint = Drücke eine Taste oder bewege eine Achse oder einen Hat am Controller: Ihre Nummer erscheint hier, ziehe sie auf die Stelle im Bild, wo das Bedienelement ist
 map-dock-drag = Auf die Stelle im Bild ziehen, wo dieses Bedienelement ist; Rechtsklick verwirft sie
+map-snap-hint = Richtet sich an anderen Bedienelementen aus · Strg: Raster · Alt: frei
 map-tag-remove = Aus dem Bild entfernen
 map-tag-make-hat = Zum Hat machen
 map-tag-out = Mit Linie herausziehen (oder Umschalt+Ziehen)

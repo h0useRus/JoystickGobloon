@@ -23,6 +23,7 @@ mod dialogs;
 pub mod download;
 mod panel;
 mod share;
+mod snap;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -72,6 +73,8 @@ pub struct Mapper {
     pub moving: Option<(String, [f32; 2])>,
     /// What of it moves.
     pub grip: Grip,
+    /// What the control dragged now snapped to (`snap`), drawn over the picture.
+    guides: Vec<snap::Guide>,
     /// The control a tag's menu is open for.
     pub menu: Option<String>,
     /// The selected control's name while it is typed.
@@ -143,6 +146,7 @@ impl Mapper {
             selected: None,
             moving: None,
             grip: Grip::Whole,
+            guides: Vec::new(),
             menu: None,
             name_edit: None,
             textures: HashMap::new(),

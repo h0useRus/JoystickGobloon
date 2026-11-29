@@ -1220,6 +1220,7 @@ map-canvas-empty = Choose a device or make a new one
 map-panel-copy = Changes go to your copy in { $path }
 map-dock-hint = Press a button or move an axis or hat on the controller: its number appears here, drag it onto the picture where that control is
 map-dock-drag = Drag onto the picture where this control is; right-click to drop it
+map-snap-hint = Lines up with other controls · Ctrl: grid · Alt: free
 map-tag-remove = Remove from the picture
 map-tag-make-hat = Make it a hat
 map-tag-out = Move out with a line (or Shift+drag)
