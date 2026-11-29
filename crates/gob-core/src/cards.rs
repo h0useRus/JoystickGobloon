@@ -1,14 +1,23 @@
 //! Where the cards of a controller's picture go (Joystick Gobloon only): the Game page's
-//! Controller tab puts a card per control beside the picture; a card dragged elsewhere keeps its
-//! side and height here, per device plugin, view and control (`<picture-cards>`).
+//! Controller tab puts a card per control around the picture; a card dragged elsewhere keeps its
+//! side and place here, per device plugin, view and control (`<picture-cards>`).
 
 use crate::profile::{Profile, Section};
 
-/// The column a card goes to.
+/// Where a card goes: a column beside the picture or a row over or under it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardSide {
     Left,
     Right,
+    Top,
+    Bottom,
+}
+
+impl CardSide {
+    /// A row (its cards placed along x) rather than a column (along y).
+    pub fn is_row(self) -> bool {
+        matches!(self, Self::Top | Self::Bottom)
+    }
 }
 
 /// One placed card (`<card>` in `<picture-cards>`).
@@ -20,8 +29,9 @@ pub struct PictureCard {
     /// The control's id in the plugin.
     pub control: String,
     pub side: CardSide,
-    /// The card's top, in the picture's units (it may lie above or below the picture).
-    pub y: f32,
+    /// Where along its side, in the picture's units: the card's top in a column (it may lie
+    /// above or below the picture), its left in a row.
+    pub at: f32,
 }
 
 impl Profile {
@@ -62,7 +72,7 @@ mod tests {
             view: "main".into(),
             control: control.into(),
             side: CardSide::Left,
-            y,
+            at: y,
         }
     }
 
@@ -73,7 +83,7 @@ mod tests {
         p.set_picture_card(card("a", 20.0));
         p.set_picture_card(card("b", 5.0));
         assert_eq!(p.picture_cards.len(), 2);
-        assert_eq!(p.picture_card("p", "main", "a").map(|c| c.y), Some(20.0));
+        assert_eq!(p.picture_card("p", "main", "a").map(|c| c.at), Some(20.0));
         assert!(p.order.contains(&Section::PictureCards));
         p.reset_picture_cards("p", "main");
         assert!(p.picture_cards.is_empty());

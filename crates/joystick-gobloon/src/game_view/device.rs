@@ -223,6 +223,9 @@ impl GameView {
             .iter()
             .filter(|c| c.view == tab.view)
             .collect();
+        let Some((texture, size)) = pictures.picture(ui.ctx(), &shown.id, &tab.view) else {
+            return;
+        };
         let callouts: Vec<style::Callout> = controls
             .iter()
             .map(|c| {
@@ -249,28 +252,22 @@ impl GameView {
                     lines.push("—".into());
                 }
                 let placed = ctx.profile.picture_card(&shown.id, &tab.view, &c.id);
+                let [x, y] = c.drawn();
                 style::Callout {
                     // The card points at the control as drawn (off its spot when moved out).
-                    at: Pos2::new(c.drawn()[0], c.drawn()[1]),
-                    side: match (placed.map(|p| p.side), c.side) {
-                        (Some(CardSide::Left), _) | (None, gob_devices::Side::Left) => {
-                            style::CalloutSide::Left
-                        }
-                        (Some(CardSide::Right), _) | (None, gob_devices::Side::Right) => {
-                            style::CalloutSide::Right
-                        }
+                    at: Pos2::new(x, y),
+                    side: match placed.map(|p| p.side) {
+                        Some(side) => callout_side(side),
+                        None => auto_side(c, size),
                     },
                     title: c.name.clone(),
                     lines,
                     group: None,
                     lit,
-                    place: placed.map(|p| p.y),
+                    place: placed.map(|p| p.at),
                 }
             })
             .collect();
-        let Some((texture, size)) = pictures.picture(ui.ctx(), &shown.id, &tab.view) else {
-            return;
-        };
         let pal = gob_devices::draw::Pal::new(ui.visuals(), style::accent(ui));
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(33));
@@ -285,12 +282,18 @@ impl GameView {
                     &callouts,
                 )
                 .caption(shown.credit.as_deref())
+                // Room for the controls drawn beside the picture, as in the Input viewer.
+                .extent(gob_devices::draw::extent(
+                    controls.iter().copied(),
+                    size,
+                    size.x * 0.06,
+                ))
                 // The same size as in the Input viewer (smaller only when it does not fit).
                 .max_height(size.y * crate::mapping::picture_scale(size))
                 .movable_cards(true)
                 .show(ui);
                 // A card dropped elsewhere stays there (in the profile).
-                if let Some((i, side, y)) = r.moved
+                if let Some((i, side, at)) = r.moved
                     && let Some(c) = controls.get(i)
                 {
                     ops.push(Op::PictureCard(PictureCard {
@@ -300,8 +303,10 @@ impl GameView {
                         side: match side {
                             style::CalloutSide::Left => CardSide::Left,
                             style::CalloutSide::Right => CardSide::Right,
+                            style::CalloutSide::Top => CardSide::Top,
+                            style::CalloutSide::Bottom => CardSide::Bottom,
                         },
-                        y,
+                        at,
                     }));
                 }
                 // A card's whole text when it does not fit.
@@ -347,5 +352,30 @@ impl GameView {
                     );
                 }
             });
+    }
+}
+
+fn callout_side(side: CardSide) -> style::CalloutSide {
+    match side {
+        CardSide::Left => style::CalloutSide::Left,
+        CardSide::Right => style::CalloutSide::Right,
+        CardSide::Top => style::CalloutSide::Top,
+        CardSide::Bottom => style::CalloutSide::Bottom,
+    }
+}
+
+/// Where a card goes until it is placed by hand: beside a control moved off its spot on the side
+/// it was moved to (above or below the picture: a row there), else the side the plugin names,
+/// so its line stays short and does not cross the picture.
+fn auto_side(c: &Control, size: Vec2) -> style::CalloutSide {
+    match c.glyph {
+        Some([_, y]) if y < 0.0 => style::CalloutSide::Top,
+        Some([_, y]) if y > size.y => style::CalloutSide::Bottom,
+        Some([x, _]) if x < size.x / 2.0 => style::CalloutSide::Left,
+        Some(_) => style::CalloutSide::Right,
+        None => match c.side {
+            gob_devices::Side::Left => style::CalloutSide::Left,
+            gob_devices::Side::Right => style::CalloutSide::Right,
+        },
     }
 }

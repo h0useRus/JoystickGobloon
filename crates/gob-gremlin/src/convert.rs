@@ -489,8 +489,9 @@ fn combos_to(combos: &[gob_core::KeyCombo]) -> Element {
     )
 }
 
-/// `<picture-cards>`: `<card plugin="vkb-x" view="main" control="hat-2" side="left" y="120"/>`.
-/// Cards without a plugin, view, control or height, or placed already, are skipped.
+/// `<picture-cards>`: `<card plugin="vkb-x" view="main" control="hat-2" side="left" y="120"/>`
+/// (a card in a column: its top), `side="top" x="80"` (in a row: its left). Cards without a
+/// plugin, view, control or place, or placed already, are skipped.
 fn cards_from(section: &Element) -> Vec<gob_core::PictureCard> {
     let mut cards: Vec<gob_core::PictureCard> = Vec::new();
     for e in named(section, "card") {
@@ -504,17 +505,18 @@ fn cards_from(section: &Element) -> Vec<gob_core::PictureCard> {
         else {
             continue;
         };
-        let Some(y) = e
-            .attr("y")
+        let side = match e.attr("side").map(str::trim) {
+            Some("right") => gob_core::CardSide::Right,
+            Some("top") => gob_core::CardSide::Top,
+            Some("bottom") => gob_core::CardSide::Bottom,
+            _ => gob_core::CardSide::Left,
+        };
+        let Some(at) = e
+            .attr(if side.is_row() { "x" } else { "y" })
             .and_then(|v| v.trim().parse::<f32>().ok())
-            .filter(|y| y.is_finite())
+            .filter(|v| v.is_finite())
         else {
             continue;
-        };
-        let side = if e.attr("side").is_some_and(|v| v.trim() == "right") {
-            gob_core::CardSide::Right
-        } else {
-            gob_core::CardSide::Left
         };
         if cards
             .iter()
@@ -527,7 +529,7 @@ fn cards_from(section: &Element) -> Vec<gob_core::PictureCard> {
             view,
             control,
             side,
-            y,
+            at,
         });
     }
     cards
@@ -546,9 +548,14 @@ fn cards_to(cards: &[gob_core::PictureCard]) -> Element {
                     match c.side {
                         gob_core::CardSide::Left => "left",
                         gob_core::CardSide::Right => "right",
+                        gob_core::CardSide::Top => "top",
+                        gob_core::CardSide::Bottom => "bottom",
                     },
                 )
-                .with_attr("y", c.y.round().to_string())
+                .with_attr(
+                    if c.side.is_row() { "x" } else { "y" },
+                    c.at.round().to_string(),
+                )
         }),
     )
 }

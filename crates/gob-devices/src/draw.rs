@@ -355,12 +355,13 @@ pub fn caption(painter: &egui::Painter, pal: &Pal, at: Pos2, text: &str) {
 }
 
 /// A control drawn off its spot: a line from the edge of its glyph at `glyph` to a dot on the
-/// spot, bright while the control is worked.
+/// spot, a faded text color (it stays out of the way of the picture), in the accent while the
+/// control is worked.
 pub fn leader(painter: &egui::Painter, pal: &Pal, spot: Pos2, glyph: Pos2, reach: f32, lit: bool) {
     let color = if lit {
         pal.accent
     } else {
-        pal.accent.gamma_multiply(0.7)
+        pal.strong.gamma_multiply(0.6)
     };
     let away = glyph - spot;
     if away.length() > reach + 4.0 {

@@ -180,7 +180,7 @@
             <h3><i class="ph ph-eye" aria-hidden="true"></i>Where you see it</h3>
             <ul>
               <li><strong>Input viewer</strong>: switch <span class="term">Picture</span> on under a controller to see it next to its graphs, lit live.</li>
-              <li><strong>Game bindings</strong> page, <span class="term">Controller</span> tab: the picture with a card beside each control, listing the game actions it drives through your profile. Drag a card up, down or to the other side; where you put it is saved in the profile, so a profile you share shows the cards the same way. The magic wand puts them back. See <a href="game.html#controller">Game bindings</a>.</li>
+              <li><strong>Game bindings</strong> page, <span class="term">Controller</span> tab: the picture with a card beside each control, listing the game actions it drives through your profile. Drag a card up, down, to the other side or into a row above or below the picture; where you put it is saved in the profile, so a profile you share shows the cards the same way. The magic wand puts them back. See <a href="game.html#controller">Game bindings</a>.</li>
             </ul>
             <figure class="shot"><img src="img/game-controller.png" loading="lazy" width="1102" height="732" alt="Game bindings page, Controller tab: the VKB Gladiator NXT EVO Omni Throttle with a card next to each hat and button listing the Star Citizen actions it drives"></figure>
           </article>
@@ -302,7 +302,8 @@ id = "hat_1"
 name = "Hat 1"
 kind = "hat"              # button, trigger, hat, encoder, switch, lever, axis, stick
 at = [419, 76]            # its spot, in pixels of the picture
-side = "right"            # the side its card goes to on the Controller tab
+side = "right"            # the side its card goes to on the Controller tab (a control moved
+                          # off its spot gets its card on the side it was moved to)
 # glyph = [520, 60]       # where it is drawn when moved out with a line
 # parts = ["up", "right", "down", "left", "push"]   # a hat that clicks</code></pre>
             <p>Between two pictures that fit a controller equally well, the one whose <code>name</code> part names more of it wins, so <code>"Gladiator EVO OT L"</code> beats <code>"Gladiator EVO"</code>. A second view needs its own picture in <code>views/</code> and <code>view = "&lt;its id&gt;"</code> on the controls placed on it; the Input viewer then shows a tab for each view.</p>
