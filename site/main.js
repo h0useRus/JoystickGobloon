@@ -78,9 +78,9 @@
   );
   document.querySelectorAll(".tagline .w").forEach((el) => words.observe(el));
 
-  // The navigation (and the table of contents on the Learning page) marks the section on screen.
+  // The table of contents on the Learning page marks the section on screen.
   const links = new Map(
-    [...document.querySelectorAll('.nav-links a[href^="#"], .toc a[href^="#"]:not(.toc-group)')].map((a) => [
+    [...document.querySelectorAll('.toc a[href^="#"]:not(.toc-group)')].map((a) => [
       a.getAttribute("href").slice(1),
       a,
     ]),
