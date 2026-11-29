@@ -27,6 +27,8 @@ theme-light = Light
 theme-dark = Dark
 theme-system = System
 theme-system-tip = Follow the system light or dark setting
+settings-accent = Accent color
+settings-accent-reset = Back to Joystick Gobloon green
 about-text = Device hiding, virtual joysticks and input mapping in one app.
 
 # Empty states

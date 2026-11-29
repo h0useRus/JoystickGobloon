@@ -27,6 +27,8 @@ theme-light = 밝게
 theme-dark = 어둡게
 theme-system = 시스템
 theme-system-tip = 시스템의 밝은/어두운 설정 따르기
+settings-accent = 강조 색
+settings-accent-reset = Joystick Gobloon 초록색으로 되돌리기
 about-text = 장치 숨기기, 가상 조이스틱, 입력 매핑을 하나의 앱에서.
 
 # Empty states

@@ -27,6 +27,8 @@ theme-light = Светлая
 theme-dark = Тёмная
 theme-system = Как в системе
 theme-system-tip = Светлая или тёмная, как выбрано в системе
+settings-accent = Цвет акцента
+settings-accent-reset = Вернуть зелёный Joystick Gobloon
 about-text = Скрытие устройств, виртуальные джойстики и назначения в одной программе.
 
 # Empty states

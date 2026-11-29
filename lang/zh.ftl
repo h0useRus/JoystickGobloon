@@ -27,6 +27,8 @@ theme-light = 浅色
 theme-dark = 深色
 theme-system = 跟随系统
 theme-system-tip = 跟随系统的浅色或深色设置
+settings-accent = 强调色
+settings-accent-reset = 恢复 Joystick Gobloon 绿色
 about-text = 设备隐藏、虚拟摇杆和输入映射，集于一个应用。
 
 # Empty states

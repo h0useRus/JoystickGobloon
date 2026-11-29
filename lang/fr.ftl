@@ -27,6 +27,8 @@ theme-light = Clair
 theme-dark = Sombre
 theme-system = Système
 theme-system-tip = Suivre le mode clair ou sombre du système
+settings-accent = Couleur d'accent
+settings-accent-reset = Revenir au vert de Joystick Gobloon
 about-text = Masquage des périphériques, joysticks virtuels et affectation des entrées dans une seule application.
 
 # Empty states
