@@ -84,6 +84,9 @@ pub struct Settings {
     pub poll_interval_ms: u8,
     /// Activate the reopened profile on startup.
     pub activate_on_start: bool,
+    /// With no profile active, a program of the Applications page with a profile activates it
+    /// when it starts (comes to the front), and stops it when it ends.
+    pub program_starts_profile: bool,
     /// Look for a new release on startup and install it.
     pub check_updates: bool,
     /// Response curve editor: edits never make a rising (or falling) curve turn back.
@@ -411,6 +414,7 @@ impl Default for Settings {
             input_events: true,
             poll_interval_ms: gob_input::DEFAULT_POLL_INTERVAL.as_millis() as u8,
             activate_on_start: false,
+            program_starts_profile: true,
             check_updates: true,
             monotonic_curves: true,
             curve_right_click_invert: true,

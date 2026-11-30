@@ -109,6 +109,24 @@ pub(super) fn bring_to_front(window: u64) -> bool {
     }
 }
 
+/// Whether process `pid` still runs. A process this one may not open (protected, e.g. by an
+/// anti-cheat) counts as running: only a process id that names none counts as ended.
+pub(super) fn process_running(pid: u32) -> bool {
+    use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, WAIT_TIMEOUT};
+    use windows::Win32::System::Threading::{PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    // SAFETY: the handle is closed after the check.
+    unsafe {
+        match OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            Ok(h) => {
+                let running = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+                let _ = CloseHandle(h);
+                running
+            }
+            Err(e) => e.code() != ERROR_INVALID_PARAMETER.to_hresult(),
+        }
+    }
+}
+
 pub(super) fn running_programs() -> Vec<Program> {
     unsafe extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
         // SAFETY: `list` is the Vec passed to EnumWindows below, alive during the call.

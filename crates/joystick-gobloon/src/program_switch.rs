@@ -149,6 +149,12 @@ pub fn choose<'a>(
         .or_else(other)
 }
 
+/// The program of the Applications page whose profile the program in front starts while no
+/// profile runs; the "any other program" entry never starts one.
+pub fn starter<'a>(front: &Program, apps: &'a [AppEntry], own: &str) -> Option<&'a AppEntry> {
+    choose(Some(front), apps, own).filter(|app| !app.is_other())
+}
+
 /// Remembers which program chose the running profile, so it is applied once: coming back to
 /// that program (alt-tab) keeps the profile as it runs, mode changes included.
 #[derive(Default)]

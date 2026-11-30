@@ -121,6 +121,11 @@ pub(super) fn running_programs() -> Vec<Program> {
     programs
 }
 
+/// Whether process `pid` still runs.
+pub(super) fn process_running(pid: u32) -> bool {
+    Path::new("/proc").join(pid.to_string()).exists()
+}
+
 /// Adds `program` unless one of the same name is listed already.
 fn push_new(programs: &mut Vec<Program>, program: Program) {
     if !programs
@@ -300,6 +305,12 @@ mod tests {
         assert!(is_wine_loader(Path::new("/usr/bin/wine")));
         assert!(!is_wine_loader(Path::new("/usr/bin/grep")));
         assert!(!is_wine_loader(Path::new("/usr/bin/wineserver")));
+    }
+
+    #[test]
+    fn running_processes_are_told() {
+        assert!(process_running(std::process::id()));
+        assert!(!process_running(u32::MAX));
     }
 
     #[test]

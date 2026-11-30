@@ -47,6 +47,20 @@ fn apps() -> Vec<AppEntry> {
 }
 
 #[test]
+fn only_a_program_with_its_own_profile_starts_one() {
+    let mut apps = apps();
+    let mut other = AppEntry::other();
+    other.profile = Some(PathBuf::from("other.xml"));
+    apps.push(other);
+    let started = starter(&program("ONE.exe"), &apps, OWN).map(|a| a.profile.clone());
+    assert_eq!(started, Some(Some(PathBuf::from("one.xml"))));
+    // "Any other program" switches a running profile, but never starts one.
+    assert!(starter(&program("browser.exe"), &apps, OWN).is_none());
+    assert!(starter(&program("radio.exe"), &apps, OWN).is_none());
+    assert!(starter(&program(OWN), &apps, OWN).is_none());
+}
+
+#[test]
 fn an_unseen_program_in_front_is_the_newest_with_a_profile() {
     let keys: Vec<String> = apps()
         .iter()
