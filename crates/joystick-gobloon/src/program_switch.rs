@@ -1,10 +1,12 @@
 //! Switching profiles by program: which program's profile should run, from the program in
 //! front. Only a program with a profile in front switches; anything else in front (another
 //! program, the desktop, Joystick Gobloon itself) keeps the running profile.
+//! When the system sees no window in front but tells programs that may hold it unseen (a Wine
+//! game with a native Wayland window), the newest of them with a profile counts as in front.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eframe::egui;
@@ -19,6 +21,8 @@ const INTERVAL: Duration = Duration::from_secs(1);
 /// when it changes (also with the window in the tray).
 pub struct Watcher {
     on: Arc<AtomicBool>,
+    /// [`AppEntry::key`] of the programs with a profile, for [`hidden_front`].
+    programs: Arc<Mutex<Vec<String>>>,
     changed: Receiver<Option<Program>>,
 }
 
@@ -27,6 +31,8 @@ impl Watcher {
         let on = Arc::new(AtomicBool::new(false));
         let (tx, changed) = channel();
         let watching = on.clone();
+        let programs = Arc::new(Mutex::new(Vec::new()));
+        let keys = programs.clone();
         std::thread::Builder::new()
             .name("program-watcher".into())
             .spawn(move || {
@@ -38,17 +44,25 @@ impl Watcher {
                         last = None;
                         continue;
                     }
-                    let front = crate::platform::foreground_program();
+                    let (front, unseen) = {
+                        let keys = keys.lock().unwrap_or_else(|e| e.into_inner());
+                        front_program(&keys)
+                    };
                     let pid = front.as_ref().map(|p| p.pid);
                     if last != Some(pid) {
                         last = Some(pid);
                         // What switching saw, for reports of a game that did not switch.
                         match &front {
                             Some(p) => log::debug!(
-                                "program in front: {} (pid {}, {})",
+                                "program in front: {} (pid {}, {}){}",
                                 p.name,
                                 p.pid,
-                                p.path.display()
+                                p.path.display(),
+                                if unseen {
+                                    ", running with no window in front this system shows"
+                                } else {
+                                    ""
+                                }
                             ),
                             None => log::debug!(
                                 "program in front: none readable (desktop, or a window this \
@@ -63,17 +77,55 @@ impl Watcher {
                 }
             })
             .expect("program watcher thread");
-        Self { on, changed }
+        Self {
+            on,
+            programs,
+            changed,
+        }
     }
 
     pub fn set_enabled(&self, on: bool) {
         self.on.store(on, Ordering::Relaxed);
     }
 
+    /// The programs of the Applications page, for a program in front the system does not see.
+    pub fn set_programs(&self, apps: &[AppEntry]) {
+        let keys = profile_keys(apps);
+        *self.programs.lock().unwrap_or_else(|e| e.into_inner()) = keys;
+    }
+
     /// The program in front, when it changed since the last call.
     pub fn changed(&self) -> Option<Option<Program>> {
         self.changed.try_iter().last()
     }
+}
+
+/// [`AppEntry::key`] of the programs with a profile of their own.
+pub fn profile_keys(apps: &[AppEntry]) -> Vec<String> {
+    apps.iter()
+        .filter(|a| !a.is_other() && a.profile.is_some())
+        .map(AppEntry::key)
+        .collect()
+}
+
+/// The program in front: the one the system sees, else the newest program it may not see
+/// (a Wine game with a native Wayland window) with a profile (`keys`: [`profile_keys`]).
+/// The flag: found the second way.
+pub fn front_program(keys: &[String]) -> (Option<Program>, bool) {
+    if let Some(front) = crate::platform::foreground_program() {
+        return (Some(front), false);
+    }
+    let front = hidden_front(crate::platform::hidden_programs(), keys);
+    let unseen = front.is_some();
+    (front, unseen)
+}
+
+/// The program in front when the system sees none: the first (newest) of `hidden` with a
+/// profile; `keys` = [`AppEntry::key`] of the programs with one.
+fn hidden_front(hidden: Vec<Program>, keys: &[String]) -> Option<Program> {
+    hidden
+        .into_iter()
+        .find(|p| keys.contains(&program_key(&p.name)))
 }
 
 /// The program of the Applications page whose profile the program in front asks for; for any

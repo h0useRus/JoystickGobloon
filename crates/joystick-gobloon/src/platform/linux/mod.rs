@@ -334,6 +334,10 @@ impl super::Desktop for Desktop {
         programs::running_programs()
     }
 
+    fn hidden_programs() -> Vec<super::Program> {
+        programs::hidden_programs()
+    }
+
     /// VmRSS of /proc/self/status (kB) and utime + stime of /proc/self/stat (clock ticks,
     /// 100 per second on every Linux the program runs on).
     fn usage() -> Option<super::Usage> {

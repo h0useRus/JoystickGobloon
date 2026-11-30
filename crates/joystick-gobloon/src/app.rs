@@ -602,6 +602,9 @@ impl JoystickGobloonApp {
             && self.activation.is_active()
             && self.apps_view.apps().iter().any(|a| a.profile.is_some());
         self.watcher.set_enabled(wanted);
+        if wanted {
+            self.watcher.set_programs(self.apps_view.apps());
+        }
         if let Some(front) = self.watcher.changed() {
             self.front = front;
             self.switcher.front_changed();
@@ -938,7 +941,9 @@ impl JoystickGobloonApp {
         self.switching = true;
         self.switcher.reset();
         self.held_dismissed = None;
-        self.front = crate::platform::foreground_program();
+        // As the watcher reads it: a game the system does not see in front counts too.
+        let keys = crate::program_switch::profile_keys(self.apps_view.apps());
+        self.front = crate::program_switch::front_program(&keys).0;
         self.device_baseline = self.device_snapshot();
     }
 
