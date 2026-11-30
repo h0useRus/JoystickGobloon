@@ -47,6 +47,22 @@ fn apps() -> Vec<AppEntry> {
 }
 
 #[test]
+fn an_unseen_program_in_front_is_the_newest_with_a_profile() {
+    let keys: Vec<String> = apps()
+        .iter()
+        .filter(|a| a.profile.is_some())
+        .map(AppEntry::key)
+        .collect();
+    let hidden = |names: &[&str]| names.iter().map(|n| program(n)).collect::<Vec<_>>();
+    // Newest first: the game started by its launcher wins over the launcher.
+    let front = hidden_front(hidden(&["tray.exe", "TWO.EXE", "One.exe"]), &keys);
+    assert_eq!(front.map(|p| p.name), Some("TWO.EXE".to_string()));
+    // Programs without a profile (Wine's helpers, launchers) never count as in front.
+    assert!(hidden_front(hidden(&["tray.exe", "radio.exe"]), &keys).is_none());
+    assert!(hidden_front(Vec::new(), &keys).is_none());
+}
+
+#[test]
 fn a_program_kept_by_its_windows_path_matches_everywhere() {
     let apps = [app(r"C:\Games\Rally\Rally.EXE", Some("rally.xml"))];
     assert_eq!(apps[0].key(), "rally.exe");

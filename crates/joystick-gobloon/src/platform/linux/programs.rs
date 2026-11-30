@@ -1,7 +1,9 @@
 //! Running programs for switching profiles by program: the window in front and the programs
 //! with windows, from the X server's window manager hints (`_NET_ACTIVE_WINDOW`,
 //! `_NET_CLIENT_LIST`, `_NET_WM_PID`). On Wayland this sees the X11 windows through XWayland,
-//! which is where Wine and Proton games run; a native Wayland window in front reads as none.
+//! which is where Wine and Proton games usually run; a native Wayland window in front reads as
+//! none. Wine's own Wayland driver (`PROTON_ENABLE_WAYLAND=1`) gives a game such a window, so
+//! the Wine programs running are listed from /proc as well ([`hidden_programs`]).
 //! A Windows program under Wine is named by its .exe, as on Windows.
 
 use std::path::{Path, PathBuf};
@@ -99,25 +101,109 @@ pub(super) fn foreground_program() -> Option<Program> {
 }
 
 pub(super) fn running_programs() -> Vec<Program> {
-    let pids = with_x(|x| {
+    let mut programs = with_x(|x| {
         let windows = x.values(x.root, x.clients, AtomEnum::WINDOW)?;
-        Some(
-            windows
-                .into_iter()
-                .filter_map(|w| window_pid(x, w))
-                .collect::<Vec<_>>(),
-        )
+        let mut programs: Vec<Program> = Vec::new();
+        for pid in windows.into_iter().filter_map(|w| window_pid(x, w)) {
+            if !programs.iter().any(|p| p.pid == pid)
+                && let Some(program) = process(pid)
+            {
+                programs.push(program);
+            }
+        }
+        Some(programs)
     })
     .unwrap_or_default();
-    let mut programs: Vec<Program> = Vec::new();
-    for pid in pids {
-        if !programs.iter().any(|p| p.pid == pid)
-            && let Some(program) = process(pid)
-        {
-            programs.push(program);
-        }
+    // Wine programs with a native Wayland window have none in X11.
+    for program in wine_programs() {
+        push_new(&mut programs, program);
     }
     programs
+}
+
+/// Adds `program` unless one of the same name is listed already.
+fn push_new(programs: &mut Vec<Program>, program: Program) {
+    if !programs
+        .iter()
+        .any(|p| p.name.eq_ignore_ascii_case(&program.name))
+    {
+        programs.push(program);
+    }
+}
+
+/// The Wine programs running, newest first, when this is a Wayland session: X11 does not see a
+/// Wine program with a native Wayland window, so one of these may be in front when
+/// [`foreground_program`] reads none. Under X11 none reads as the desktop: empty there.
+pub(super) fn hidden_programs() -> Vec<Program> {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none_or(|d| d.is_empty()) {
+        return Vec::new();
+    }
+    wine_programs()
+}
+
+/// The Windows programs running under Wine, newest first, one per .exe name; Wine's own
+/// (`C:\windows\...`: services, explorer, plugplay, winedevice, ...) left out.
+fn wine_programs() -> Vec<Program> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut found: Vec<(u64, Program)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
+            let dir = entry.path();
+            // Only Wine itself: any other program may have an .exe among its arguments.
+            if !is_wine_loader(&std::fs::read_link(dir.join("exe")).ok()?) {
+                return None;
+            }
+            let exe = wine_exe(&std::fs::read(dir.join("cmdline")).ok()?)?;
+            if is_wine_own(&exe) {
+                return None;
+            }
+            let started = start_time(&dir).unwrap_or(0);
+            Some((started, wine_program(pid, &dir, &exe)))
+        })
+        .collect();
+    found.sort_by_key(|a| std::cmp::Reverse(a.0));
+    let mut programs: Vec<Program> = Vec::new();
+    for (_, program) in found {
+        push_new(&mut programs, program);
+    }
+    programs
+}
+
+/// Wine's program loader (`wine`, `wine64`, `wine-preloader`, `wine64-preloader`), which every
+/// Windows program under Wine or Proton runs in.
+fn is_wine_loader(file: &Path) -> bool {
+    file.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| matches!(n, "wine" | "wine64" | "wine-preloader" | "wine64-preloader"))
+}
+
+/// A program Wine runs for itself: anything in the prefix's Windows folder.
+fn is_wine_own(exe: &str) -> bool {
+    exe.replace('/', "\\")
+        .to_ascii_lowercase()
+        .starts_with("c:\\windows\\")
+}
+
+/// When the process in `dir` (`/proc/<pid>`) started, in clock ticks after boot (`stat` field
+/// 22, counted after the command name in parentheses, which may hold spaces).
+fn start_time(dir: &Path) -> Option<u64> {
+    let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
+    let (_, rest) = stat.rsplit_once(')')?;
+    rest.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// The Wine process `pid` (`dir` = `/proc/<pid>`) running `exe`, by its .exe: the file itself
+/// where the Wine prefix can be found, so the Applications page can keep it; else the path as
+/// Wine names it.
+fn wine_program(pid: u32, dir: &Path, exe: &str) -> Program {
+    let environ = std::fs::read(dir.join("environ")).unwrap_or_default();
+    let path = unix_path(exe, &wine_prefix(&environ)).unwrap_or_else(|| PathBuf::from(exe));
+    let mut program = Program::new(pid, path);
+    program.name = windows_file_name(exe).to_string();
+    program
 }
 
 /// Process `pid` as a program: a Windows program under Wine by its .exe, else its file.
@@ -127,13 +213,7 @@ fn process(pid: u32) -> Option<Program> {
         .ok()
         .and_then(|c| wine_exe(&c))
     {
-        // The file itself where the Wine prefix can be found, so the Applications page can
-        // keep it; else the path as Wine names it.
-        let environ = std::fs::read(dir.join("environ")).unwrap_or_default();
-        let path = unix_path(&exe, &wine_prefix(&environ)).unwrap_or_else(|| PathBuf::from(&exe));
-        let mut program = Program::new(pid, path);
-        program.name = windows_file_name(&exe).to_string();
-        return Some(program);
+        return Some(wine_program(pid, &dir, &exe));
     }
     let path = std::fs::read_link(dir.join("exe")).ok()?;
     Some(Program::new(pid, path))
@@ -209,12 +289,36 @@ mod tests {
         assert_eq!(windows_file_name("/usr/bin/firefox"), "firefox");
     }
 
+    #[test]
+    fn wine_own_programs_are_left_out() {
+        assert!(is_wine_own(r"C:\windows\system32\svchost.exe"));
+        assert!(is_wine_own("c:/Windows/explorer.exe"));
+        assert!(!is_wine_own(r"C:\Program Files\Game\Game.exe"));
+        assert!(!is_wine_own(r"Z:\home\h0use\windows\Game.exe"));
+        let loader = "/opt/wine/lib/wine/x86_64-unix/wine64-preloader";
+        assert!(is_wine_loader(Path::new(loader)));
+        assert!(is_wine_loader(Path::new("/usr/bin/wine")));
+        assert!(!is_wine_loader(Path::new("/usr/bin/grep")));
+        assert!(!is_wine_loader(Path::new("/usr/bin/wineserver")));
+    }
+
+    #[test]
+    fn processes_have_a_start_time() {
+        let dir = Path::new("/proc").join(std::process::id().to_string());
+        assert!(start_time(&dir).is_some_and(|t| t > 0));
+        assert_eq!(start_time(Path::new("/proc/0")), None);
+    }
+
     /// By hand in a desktop session: `cargo test -p joystick-gobloon programs -- --ignored
-    /// --nocapture` prints the program in front and the programs with windows.
+    /// --nocapture` prints the program in front, the programs with windows and the Wine
+    /// programs that may be in front unseen.
     #[test]
     #[ignore]
     fn prints_the_running_programs() {
         println!("front: {:?}", foreground_program());
+        for p in hidden_programs() {
+            println!("hidden: {} {} {}", p.pid, p.name, p.path.display());
+        }
         for p in running_programs() {
             println!("{} {} {}", p.pid, p.name, p.path.display());
         }

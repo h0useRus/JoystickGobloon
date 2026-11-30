@@ -131,6 +131,12 @@ pub(crate) trait Desktop {
     fn foreground_program() -> Option<Program>;
     /// Running programs with a window the user can switch to.
     fn running_programs() -> Vec<Program>;
+    /// Programs that may have the window in front when [`Desktop::foreground_program`] sees
+    /// none (a window the system does not show to it), newest first; empty where it always
+    /// sees the window in front.
+    fn hidden_programs() -> Vec<Program> {
+        Vec::new()
+    }
     /// Whether this platform can bring another program's window to the front
     /// ([`Desktop::bring_to_front`]).
     fn window_switching() -> bool {
@@ -390,6 +396,10 @@ pub(crate) fn foreground_program() -> Option<Program> {
 
 pub(crate) fn running_programs() -> Vec<Program> {
     Current::running_programs()
+}
+
+pub(crate) fn hidden_programs() -> Vec<Program> {
+    Current::hidden_programs()
 }
 
 pub(crate) fn window_switching() -> bool {
