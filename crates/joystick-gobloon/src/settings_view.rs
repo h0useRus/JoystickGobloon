@@ -349,6 +349,10 @@ fn general(
             i18n.tr("settings-activate-on-start"),
         ),
     );
+    let program_starts = ui.add(style::switch(
+        &mut settings.program_starts_profile,
+        i18n.tr("settings-program-starts-profile"),
+    ));
     let updates = ui.add(style::switch(
         &mut settings.check_updates,
         i18n.tr("settings-check-updates"),
@@ -515,6 +519,7 @@ fn general(
         &autostart,
         &reopen,
         &activate,
+        &program_starts,
         &updates,
         &input_events,
         &poll,

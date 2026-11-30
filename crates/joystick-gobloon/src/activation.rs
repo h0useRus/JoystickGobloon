@@ -31,6 +31,8 @@ pub enum Job {
     Switch,
     /// Activate from the tray menu.
     Tray,
+    /// Activate because a program with a profile started.
+    Program,
 }
 
 /// A finished start or reload.
