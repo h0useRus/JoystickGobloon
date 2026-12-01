@@ -85,6 +85,9 @@ pub struct JoystickGobloonApp {
     watcher: crate::program_switch::Watcher,
     /// The program in front, as the watcher last said.
     front: Option<crate::platform::Program>,
+    /// Switching started and the watcher has not read the program in front yet: nothing
+    /// switches until it has.
+    front_stale: bool,
     /// This program's file name: it never chooses a profile.
     own_exe: String,
     autosave_writer: crate::autosave::Writer,
@@ -309,6 +312,7 @@ impl JoystickGobloonApp {
             switcher: Default::default(),
             watcher: crate::program_switch::Watcher::start(cc.egui_ctx.clone()),
             front: None,
+            front_stale: false,
             own_exe: std::env::current_exe()
                 .ok()
                 .and_then(|e| e.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -597,21 +601,28 @@ impl JoystickGobloonApp {
     /// Switching profiles by program, every frame: follows the program in front while a
     /// profile runs. Unsaved changes pause it; the program in front then counts once they are
     /// saved or discarded.
-    fn switch_by_program(&mut self) {
+    fn switch_by_program(&mut self, ctx: &egui::Context) {
         let wanted = self.switching
             && self.activation.is_active()
             && self.apps_view.apps().iter().any(|a| a.profile.is_some());
         self.watcher.set_enabled(wanted);
         if wanted {
             self.watcher.set_programs(self.apps_view.apps());
+            // Any of its windows (detached pages too) in front is Joystick Gobloon itself.
+            let focused = ctx.input(|i| i.raw.viewports.values().any(|v| v.focused == Some(true)));
+            self.watcher.set_own_focused(focused);
         }
         if let Some(front) = self.watcher.changed() {
             self.front = front;
+            self.front_stale = false;
             self.switcher.front_changed();
         }
         if !wanted {
             self.switch_paused = false;
             self.switched = None;
+            return;
+        }
+        if self.front_stale {
             return;
         }
         let dirty = self.profile.as_ref().is_some_and(|p| p.dirty);
@@ -926,6 +937,7 @@ impl JoystickGobloonApp {
     /// The program whose profile waits for unsaved changes, unless the user put it off.
     fn held_switch(&self) -> Option<crate::settings::AppEntry> {
         if !(self.switching && self.activation.is_active())
+            || self.front_stale
             || !self.profile.as_ref().is_some_and(|p| p.dirty)
         {
             return None;
@@ -941,9 +953,11 @@ impl JoystickGobloonApp {
         self.switching = true;
         self.switcher.reset();
         self.held_dismissed = None;
-        // As the watcher reads it: a game the system does not see in front counts too.
-        let keys = crate::program_switch::profile_keys(self.apps_view.apps());
-        self.front = crate::program_switch::front_program(&keys).0;
+        // The watcher reads the program in front off this thread, within a second: until
+        // then nothing switches. A reading from before does not count.
+        let _ = self.watcher.changed();
+        self.watcher.refresh();
+        self.front_stale = true;
         self.device_baseline = self.device_snapshot();
     }
 
@@ -2372,7 +2386,7 @@ impl eframe::App for JoystickGobloonApp {
             self.settings.save();
         }
         self.watch_scripts();
-        self.switch_by_program();
+        self.switch_by_program(ctx);
         // Started or stopped from the tray menu (maybe while the window was hidden).
         let active = self.activation.is_active();
         if active != self.was_active {

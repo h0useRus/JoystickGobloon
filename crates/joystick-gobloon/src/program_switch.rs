@@ -2,7 +2,8 @@
 //! front. Only a program with a profile in front switches; anything else in front (another
 //! program, the desktop, Joystick Gobloon itself) keeps the running profile.
 //! When the system sees no window in front but tells programs that may hold it unseen (a Wine
-//! game with a native Wayland window), the newest of them with a profile counts as in front.
+//! game with a native Wayland window), the newest of them with a profile counts as in front,
+//! unless a window of Joystick Gobloon itself has the focus.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
@@ -21,6 +22,10 @@ const INTERVAL: Duration = Duration::from_secs(1);
 /// when it changes (also with the window in the tray).
 pub struct Watcher {
     on: Arc<AtomicBool>,
+    /// A window of Joystick Gobloon has the focus (the system may not tell it, e.g. on Wayland).
+    own_focused: Arc<AtomicBool>,
+    /// Send the next reading even if it did not change.
+    resend: Arc<AtomicBool>,
     /// [`AppEntry::key`] of the programs with a profile, for [`hidden_front`].
     programs: Arc<Mutex<Vec<String>>>,
     changed: Receiver<Option<Program>>,
@@ -33,6 +38,11 @@ impl Watcher {
         let watching = on.clone();
         let programs = Arc::new(Mutex::new(Vec::new()));
         let keys = programs.clone();
+        let own_focused = Arc::new(AtomicBool::new(false));
+        let focused = own_focused.clone();
+        let resend = Arc::new(AtomicBool::new(false));
+        let again = resend.clone();
+        let own = own_program();
         std::thread::Builder::new()
             .name("program-watcher".into())
             .spawn(move || {
@@ -44,10 +54,13 @@ impl Watcher {
                         last = None;
                         continue;
                     }
-                    let (front, unseen) = {
-                        let keys = keys.lock().unwrap_or_else(|e| e.into_inner());
-                        front_program(&keys)
-                    };
+                    if again.swap(false, Ordering::Relaxed) {
+                        last = None;
+                    }
+                    // A copy: the lookup below may take a while and the GUI sets the keys.
+                    let keys = keys.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    let own_front = own.as_ref().filter(|_| focused.load(Ordering::Relaxed));
+                    let (front, unseen) = front_program(&keys, own_front);
                     let pid = front.as_ref().map(|p| p.pid);
                     if last != Some(pid) {
                         last = Some(pid);
@@ -79,6 +92,8 @@ impl Watcher {
             .expect("program watcher thread");
         Self {
             on,
+            own_focused,
+            resend,
             programs,
             changed,
         }
@@ -88,10 +103,24 @@ impl Watcher {
         self.on.store(on, Ordering::Relaxed);
     }
 
+    /// Whether a window of Joystick Gobloon has the focus: then it is the program in front
+    /// where the system does not name it, and no unseen game counts as in front.
+    pub fn set_own_focused(&self, focused: bool) {
+        self.own_focused.store(focused, Ordering::Relaxed);
+    }
+
+    /// Sends the program in front at the next look, changed or not (switching starts).
+    pub fn refresh(&self) {
+        self.resend.store(true, Ordering::Relaxed);
+    }
+
     /// The programs of the Applications page, for a program in front the system does not see.
     pub fn set_programs(&self, apps: &[AppEntry]) {
         let keys = profile_keys(apps);
-        *self.programs.lock().unwrap_or_else(|e| e.into_inner()) = keys;
+        let mut programs = self.programs.lock().unwrap_or_else(|e| e.into_inner());
+        if *programs != keys {
+            *programs = keys;
+        }
     }
 
     /// The program in front, when it changed since the last call.
@@ -101,19 +130,29 @@ impl Watcher {
 }
 
 /// [`AppEntry::key`] of the programs with a profile of their own.
-pub fn profile_keys(apps: &[AppEntry]) -> Vec<String> {
+fn profile_keys(apps: &[AppEntry]) -> Vec<String> {
     apps.iter()
         .filter(|a| !a.is_other() && a.profile.is_some())
         .map(AppEntry::key)
         .collect()
 }
 
+/// Joystick Gobloon itself as a program, for a window of its own in front.
+fn own_program() -> Option<Program> {
+    let exe = std::env::current_exe().ok()?;
+    Some(Program::new(std::process::id(), exe))
+}
+
 /// The program in front: the one the system sees, else the newest program it may not see
 /// (a Wine game with a native Wayland window) with a profile (`keys`: [`profile_keys`]).
-/// The flag: found the second way.
-pub fn front_program(keys: &[String]) -> (Option<Program>, bool) {
+/// `own`: Joystick Gobloon itself when one of its windows has the focus, in front where the
+/// system names no window (it then keeps the running profile). The flag: found unseen.
+fn front_program(keys: &[String], own: Option<&Program>) -> (Option<Program>, bool) {
     if let Some(front) = crate::platform::foreground_program() {
         return (Some(front), false);
+    }
+    if let Some(own) = own {
+        return (Some(own.clone()), false);
     }
     let front = hidden_front(crate::platform::hidden_programs(), keys);
     let unseen = front.is_some();

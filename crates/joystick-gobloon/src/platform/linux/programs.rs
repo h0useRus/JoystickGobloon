@@ -114,8 +114,9 @@ pub(super) fn running_programs() -> Vec<Program> {
         Some(programs)
     })
     .unwrap_or_default();
-    // Wine programs with a native Wayland window have none in X11.
-    for program in wine_programs() {
+    // Wine programs with a native Wayland window have none in X11 (Wayland sessions only:
+    // under X11 a windowless Wine process is a helper, not a program to pick).
+    for program in hidden_programs() {
         push_new(&mut programs, program);
     }
     programs
@@ -147,7 +148,9 @@ fn wine_programs() -> Vec<Program> {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };
-    let mut found: Vec<(u64, Program)> = entries
+    // Read the cheap parts of every process first; the Program (its prefix from environ)
+    // only for the ones kept.
+    let mut found: Vec<(u64, u32, String)> = entries
         .flatten()
         .filter_map(|entry| {
             let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
@@ -160,16 +163,23 @@ fn wine_programs() -> Vec<Program> {
             if is_wine_own(&exe) {
                 return None;
             }
-            let started = start_time(&dir).unwrap_or(0);
-            Some((started, wine_program(pid, &dir, &exe)))
+            Some((start_time(&dir).unwrap_or(0), pid, exe))
         })
         .collect();
     found.sort_by_key(|a| std::cmp::Reverse(a.0));
-    let mut programs: Vec<Program> = Vec::new();
-    for (_, program) in found {
-        push_new(&mut programs, program);
+    let mut kept: Vec<(u32, String)> = Vec::new();
+    for (_, pid, exe) in found {
+        let name = windows_file_name(&exe);
+        if !kept
+            .iter()
+            .any(|(_, e)| windows_file_name(e).eq_ignore_ascii_case(name))
+        {
+            kept.push((pid, exe));
+        }
     }
-    programs
+    kept.into_iter()
+        .map(|(pid, exe)| wine_program(pid, &Path::new("/proc").join(pid.to_string()), &exe))
+        .collect()
 }
 
 /// Wine's program loader (`wine`, `wine64`, `wine-preloader`, `wine64-preloader`), which every
