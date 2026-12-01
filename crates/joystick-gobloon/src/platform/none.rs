@@ -154,6 +154,10 @@ impl super::Desktop for Desktop {
 
     fn wait_for_process(_pid: u32, _timeout: Duration) {}
 
+    fn process_running(_pid: u32) -> bool {
+        false
+    }
+
     fn foreground_program() -> Option<super::Program> {
         None
     }

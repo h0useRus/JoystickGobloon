@@ -97,6 +97,21 @@ pub struct JoystickGobloonApp {
     switched: Option<(String, String, String)>,
     /// A profile switch by program handed to the engine, waiting for its result.
     pending_switch: Option<PendingSwitch>,
+    /// The program whose start activated the running profile: the profile stops when it and
+    /// the programs switched to after it have all ended (Settings > General).
+    started_by: Option<StartedBy>,
+    /// Processes that do not start a profile (again): one started already, or they ran when
+    /// the profile stopped.
+    no_start_pids: Vec<u32>,
+    /// When [`Self::stop_when_program_ends`] last looked whether the program still runs.
+    started_by_checked: std::time::Instant,
+    /// The program that ended and stopped the profile, for the status bar.
+    ended_program: Option<String>,
+    /// The process whose start waits for unsaved changes, said once in the status bar.
+    start_waits_told: Option<u32>,
+    /// Programs with a profile that ran when the profile was stopped, read off the GUI thread
+    /// ([`Self::hold_back_running_programs`]): they join [`Self::no_start_pids`].
+    held_back: Option<std::sync::mpsc::Receiver<Vec<u32>>>,
     /// Win+Alt+Z keep alive (Settings > General); `None` if its thread did not start.
     keep_alive: Option<crate::keep_alive::KeepAlive>,
     /// Activated with unsaved changes while programs have profiles: ask to save first.
@@ -180,6 +195,25 @@ struct DeviceBaseline {
     virtual_shape: Vec<String>,
     /// What the virtual devices lacked for the profile then.
     virtual_missing: usize,
+}
+
+/// A program's profile, opened for it.
+struct ProgramProfile {
+    path: PathBuf,
+    /// Its file name, for the status bar.
+    file: String,
+    /// It was the open profile already.
+    current: bool,
+}
+
+/// The program whose start activated the running profile.
+struct StartedBy {
+    app: crate::settings::AppEntry,
+    program: String,
+    file: String,
+    /// The program that started it and those switched to after it (pid, name): the profile
+    /// runs while any of them does.
+    programs: Vec<(u32, String)>,
 }
 
 /// Why the profile stopped while switching by program ("What changed").
@@ -316,6 +350,12 @@ impl JoystickGobloonApp {
             front: None,
             front_stale: false,
             settings_save_at: None,
+            started_by: None,
+            no_start_pids: Vec::new(),
+            started_by_checked: std::time::Instant::now(),
+            ended_program: None,
+            start_waits_told: None,
+            held_back: None,
             own_exe: std::env::current_exe()
                 .ok()
                 .and_then(|e| e.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -605,11 +645,13 @@ impl JoystickGobloonApp {
     /// profile runs. Unsaved changes pause it; the program in front then counts once they are
     /// saved or discarded.
     fn switch_by_program(&mut self, ctx: &egui::Context) {
-        let wanted = self.switching
-            && self.activation.is_active()
-            && self.apps_view.apps().iter().any(|a| a.profile.is_some());
-        self.watcher.set_enabled(wanted);
-        if wanted {
+        let any_profile = self.apps_view.apps().iter().any(|a| a.profile.is_some());
+        let active = self.activation.is_active();
+        let wanted = self.switching && active && any_profile;
+        // With no profile active, the program in front may start one.
+        let may_start = self.settings.program_starts_profile && !active && any_profile;
+        self.watcher.set_enabled(wanted || may_start);
+        if wanted || may_start {
             self.watcher.set_programs(self.apps_view.apps());
             // Any of its windows (detached pages too) in front is Joystick Gobloon itself.
             let focused = ctx.input(|i| i.raw.viewports.values().any(|v| v.focused == Some(true)));
@@ -619,6 +661,11 @@ impl JoystickGobloonApp {
             self.front = front;
             self.front_stale = false;
             self.switcher.front_changed();
+        }
+        self.stop_when_program_ends(ctx);
+        self.take_held_back();
+        if may_start {
+            self.start_by_program();
         }
         if !wanted {
             self.switch_paused = false;
@@ -653,24 +700,17 @@ impl JoystickGobloonApp {
             .front
             .as_ref()
             .map_or_else(|| self.i18n.tr("apps-other"), |p| p.name.clone());
-        let file = path.file_name().map_or_else(
-            || path.display().to_string(),
-            |n| n.to_string_lossy().into_owned(),
-        );
         let previous = self.profile.as_ref().and_then(|p| p.path.clone());
         let previous_mode = self.activation.start_mode();
-        let current = previous.as_ref() == Some(&path);
-        if !current && !self.open_profile(path.clone(), OpenAs::Program) {
+        let Some(ProgramProfile {
+            path,
+            file,
+            current,
+        }) = self.open_program_profile(&app, &path, &program, "status-switch-failed")
+        else {
             self.switcher.failed(&app);
-            self.status = self.i18n.trf(
-                "status-switch-failed",
-                &[("program", program.into()), ("file", file.into())],
-            );
             return;
-        }
-        self.activation.set_start_mode(app.mode.clone());
-        self.sync_activation();
-        self.vjoy_view.release();
+        };
         self.activation.reload(Job::Switch, true);
         self.pending_switch = Some(PendingSwitch {
             app,
@@ -681,6 +721,186 @@ impl JoystickGobloonApp {
             previous_mode,
             current,
         });
+    }
+
+    /// Opens `app`'s profile (`path`) for `program`, unless it is the open one, and readies the
+    /// activation for it in the app's mode. `None` when it does not load, said in the status
+    /// bar with `failed` (a text with `program` and `file`).
+    fn open_program_profile(
+        &mut self,
+        app: &crate::settings::AppEntry,
+        path: &Path,
+        program: &str,
+        failed: &str,
+    ) -> Option<ProgramProfile> {
+        let file = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let current = self.profile.as_ref().and_then(|p| p.path.as_deref()) == Some(path);
+        if !current && !self.open_profile(path.to_path_buf(), OpenAs::Program) {
+            self.status = self.i18n.trf(
+                failed,
+                &[
+                    ("program", program.to_string().into()),
+                    ("file", file.into()),
+                ],
+            );
+            return None;
+        }
+        self.activation.set_start_mode(app.mode.clone());
+        self.sync_activation();
+        // The vJoy tester must not hold a device the profile needs.
+        self.vjoy_view.release();
+        Some(ProgramProfile {
+            path: path.to_path_buf(),
+            file,
+            current,
+        })
+    }
+
+    /// No profile runs and a program with a profile is in front (it started): its profile
+    /// opens and runs in its starting mode, until the program ends.
+    fn start_by_program(&mut self) {
+        let Some(front) = &self.front else {
+            return;
+        };
+        if self.front_stale || self.no_start_pids.contains(&front.pid) || self.pending.is_some() {
+            return;
+        }
+        let Some(app) =
+            crate::program_switch::starter(front, self.apps_view.apps(), &self.own_exe).cloned()
+        else {
+            return;
+        };
+        let Some(path) = app.profile.clone() else {
+            return;
+        };
+        let (pid, program) = (front.pid, front.name.clone());
+        // Opening the program's profile would close the unsaved changes: wait for them.
+        if self.profile.as_ref().is_some_and(|p| p.dirty) {
+            if self.start_waits_told != Some(pid) {
+                self.start_waits_told = Some(pid);
+                self.status = self.i18n.trf(
+                    "status-program-start-unsaved",
+                    &[("program", program.into())],
+                );
+            }
+            return;
+        }
+        // Once per process: a failed start or a stop by hand is not tried again.
+        self.no_start_pids.push(pid);
+        let Some(ProgramProfile { path, file, .. }) =
+            self.open_program_profile(&app, &path, &program, "status-program-start-failed")
+        else {
+            return;
+        };
+        log::info!(
+            "{program} started (pid {pid}): activating {}",
+            path.display()
+        );
+        self.started_by = Some(StartedBy {
+            app,
+            programs: vec![(pid, program.clone())],
+            program,
+            file,
+        });
+        self.activation.start(Job::Program);
+    }
+
+    /// The programs that started the running profile (the one that started it and those
+    /// switched to after it) have all ended: the profile stops. Looks once a second (also while
+    /// the window is in the tray). Turning the setting off keeps the profile running.
+    fn stop_when_program_ends(&mut self, ctx: &egui::Context) {
+        if !self.settings.program_starts_profile {
+            self.started_by = None;
+        }
+        let Some(started) = &mut self.started_by else {
+            return;
+        };
+        let second = std::time::Duration::from_secs(1);
+        ctx.request_repaint_after(second);
+        if self.started_by_checked.elapsed() < second {
+            return;
+        }
+        self.started_by_checked = std::time::Instant::now();
+        let mut ended = None;
+        started.programs.retain(|(pid, name)| {
+            let running = crate::platform::process_running(*pid);
+            if !running {
+                ended = Some((*pid, name.clone()));
+            }
+            running
+        });
+        let Some((pid, program)) = ended.filter(|_| started.programs.is_empty()) else {
+            return;
+        };
+        log::info!("{program} ended (pid {pid}): profile stopped");
+        self.ended_program = Some(program);
+        // The stop itself (and what it resets) follows in `logic`, as for a stop by hand.
+        self.activation.stop();
+    }
+
+    /// The profile stopped. By hand (or its devices changed): the programs with a profile
+    /// running now do not start it again until they are started anew. Because its programs
+    /// ended: nothing more is held back, so another game running may start its own.
+    fn hold_back_running_programs(&mut self) {
+        let started = self.started_by.take();
+        self.no_start_pids
+            .retain(|&pid| crate::platform::process_running(pid));
+        if self.ended_program.is_some() {
+            return;
+        }
+        let mut pids: Vec<u32> = self.front.iter().map(|p| p.pid).collect();
+        pids.extend(
+            started
+                .iter()
+                .flat_map(|s| s.programs.iter().map(|(pid, _)| *pid)),
+        );
+        for pid in pids {
+            if !self.no_start_pids.contains(&pid) {
+                self.no_start_pids.push(pid);
+            }
+        }
+        // The other running programs: listing them may take a while, so off this thread.
+        let apps = self.apps_view.apps().to_vec();
+        let own = self.own_exe.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.held_back = Some(rx);
+        let spawned = std::thread::Builder::new()
+            .name("held-back-programs".into())
+            .spawn(move || {
+                let pids = crate::platform::running_programs()
+                    .into_iter()
+                    .chain(crate::platform::hidden_programs())
+                    .filter(|p| crate::program_switch::starter(p, &apps, &own).is_some())
+                    .map(|p| p.pid)
+                    .collect();
+                let _ = tx.send(pids);
+            });
+        if let Err(e) = spawned {
+            log::warn!("listing the running programs after a stop: {e}");
+            self.held_back = None;
+        }
+    }
+
+    /// The programs [`Self::hold_back_running_programs`] listed, once they are in.
+    fn take_held_back(&mut self) {
+        let Some(rx) = &self.held_back else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(pids) => {
+                for pid in pids {
+                    if !self.no_start_pids.contains(&pid) {
+                        self.no_start_pids.push(pid);
+                    }
+                }
+                self.held_back = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.held_back = None,
+        }
     }
 
     /// The engine took the profile of the program in front, or kept the old one.
@@ -699,6 +919,16 @@ impl JoystickGobloonApp {
         };
         match result {
             Ok(()) => {
+                // A profile a program started runs on while the program switched to does
+                // too: it stops once all of them have ended.
+                if let Some(started) = &mut self.started_by
+                    && !app.is_other()
+                    && let Some(front) = &self.front
+                    && crate::settings::program_key(&front.name) == app.key()
+                    && !started.programs.iter().any(|(pid, _)| *pid == front.pid)
+                {
+                    started.programs.push((front.pid, program.clone()));
+                }
                 self.switcher.applied(&app);
                 self.switched = Some((app.key(), program.clone(), file.clone()));
                 self.held_dismissed = None;
@@ -738,6 +968,23 @@ impl JoystickGobloonApp {
         while let Some(done) = self.activation.take_done() {
             match (done.job, done.result) {
                 (Job::Switch, result) => self.switch_done(result),
+                (Job::Program, Ok(())) => {
+                    if let Some(s) = &self.started_by {
+                        self.status = self.i18n.trf(
+                            "status-program-started",
+                            &[
+                                ("program", s.program.clone().into()),
+                                ("file", s.file.clone().into()),
+                            ],
+                        );
+                    }
+                }
+                (Job::Program, Err(e)) => {
+                    self.started_by = None;
+                    log::error!("starting the profile of a program: {e}");
+                    let text = self.i18n.trf("activate-error", &[("error", e.into())]);
+                    self.error(text);
+                }
                 (_, Ok(())) => self.status = self.i18n.tr("status-active"),
                 // A reload that failed because the profile was stopped meanwhile.
                 (Job::Edit, Err(_)) if !self.activation.is_active() => {}
@@ -848,6 +1095,9 @@ impl JoystickGobloonApp {
         self.activation.stop();
         self.switching = false;
         self.was_active = false;
+        // As for a stop by hand: the game that started it must not start it again at once.
+        self.ended_program = None;
+        self.hold_back_running_programs();
         self.device_baseline = None;
         self.status = self.i18n.tr("status-switch-stopped");
         self.stopped = Some(Stopped {
@@ -2422,17 +2672,30 @@ impl eframe::App for JoystickGobloonApp {
                 } else {
                     self.start_switching();
                 }
+                // Started by a program: its profile runs already, switching goes on from it.
+                if let Some(s) = &self.started_by {
+                    self.switcher.applied(&s.app);
+                    self.switched = Some((s.app.key(), s.program.clone(), s.file.clone()));
+                }
             } else {
+                // Stopped (by hand, the start failed, or its program ended): the programs
+                // running now do not start it again.
+                self.hold_back_running_programs();
                 self.ask_switch_unsaved = false;
                 // A program's mode was for that run only.
                 self.activation.set_start_mode(None);
             }
             self.was_active = active;
-            self.status = self.i18n.tr(if active {
-                "status-active"
-            } else {
-                "status-stopped"
-            });
+            self.status = match self.ended_program.take() {
+                Some(program) if !active => self
+                    .i18n
+                    .trf("status-program-ended", &[("program", program.into())]),
+                _ => self.i18n.tr(if active {
+                    "status-active"
+                } else {
+                    "status-stopped"
+                }),
+            };
         }
         self.watch_devices();
         if let Some(ok) = self.vjoy_view.poll(&self.i18n)

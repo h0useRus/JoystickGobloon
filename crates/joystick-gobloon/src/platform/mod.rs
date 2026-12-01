@@ -125,6 +125,8 @@ pub(crate) trait Desktop {
     fn run_installer(setup: &Path) -> Result<(), String>;
     /// Waits until process `pid` exits, at most `timeout`.
     fn wait_for_process(pid: u32, timeout: Duration);
+    /// Whether process `pid` still runs.
+    fn process_running(pid: u32) -> bool;
 
     /// The program in the foreground (its window has the focus); `None` when there is none or
     /// the system does not tell.
@@ -384,6 +386,10 @@ pub(crate) fn exe_name() -> &'static str {
 
 pub(crate) fn run_installer(setup: &Path) -> Result<(), String> {
     Current::run_installer(setup)
+}
+
+pub(crate) fn process_running(pid: u32) -> bool {
+    Current::process_running(pid)
 }
 
 pub(crate) fn wait_for_process(pid: u32, timeout: Duration) {
