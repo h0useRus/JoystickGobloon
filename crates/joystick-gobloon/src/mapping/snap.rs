@@ -51,18 +51,9 @@ pub fn snap(at: [f32; 2], others: &[[f32; 2]], mode: Mode, catch: f32) -> ([f32;
             let (x, gx) = axis(at, others, 0, catch);
             let (y, gy) = axis([x, at[1]], others, 1, catch);
             let snapped = [x, y];
-            // Gaps along x were found before the row snapped: move them onto it.
-            let mut guides: Vec<Guide> = gx
-                .into_iter()
-                .map(|g| match g {
-                    Guide::Gap { a, b } => Guide::Gap {
-                        a: [a[0], y],
-                        b: [b[0], y],
-                    },
-                    line => line,
-                })
-                .chain(gy)
-                .collect();
+            // Gap guides stay on the row (column) of the controls they space, also when the
+            // control snapped onto another one's row.
+            let mut guides: Vec<Guide> = gx.into_iter().chain(gy).collect();
             guides.extend(line(snapped, others, 0));
             guides.extend(line(snapped, others, 1));
             (snapped, guides)
@@ -72,7 +63,8 @@ pub fn snap(at: [f32; 2], others: &[[f32; 2]], mode: Mode, catch: f32) -> ([f32;
 
 /// The nearest value along axis `k` (0 = x, 1 = y) within `catch`: another control's on the
 /// same column/row, or one that repeats the gap of two neighbors on the row/column `at` is on
-/// (beyond either end, or halfway between them); the gap guides of the latter.
+/// (beyond either end, or halfway between them); the gap guides of the latter, drawn on the
+/// row/column of the two neighbors.
 fn axis(at: [f32; 2], others: &[[f32; 2]], k: usize, catch: f32) -> (f32, Vec<Guide>) {
     let o = 1 - k;
     let v = at[k];
@@ -94,21 +86,22 @@ fn axis(at: [f32; 2], others: &[[f32; 2]], k: usize, catch: f32) -> (f32, Vec<Gu
         .collect();
     line.sort_by(|a, b| a[k].total_cmp(&b[k]));
     line.dedup_by(|a, b| (a[k] - b[k]).abs() < 0.5);
-    let point = |along: f32| {
+    let point = |along: f32, across: f32| {
         let mut p = [0.0; 2];
         p[k] = along;
-        p[o] = at[o];
+        p[o] = across;
         p
     };
     for pair in line.windows(2) {
         let (a, b) = (pair[0][k], pair[1][k]);
+        let (ya, yb) = (pair[0][o], pair[1][o]);
         let gap = b - a;
         if gap < 1.0 {
             continue;
         }
         let pair_gap = Guide::Gap {
-            a: point(a),
-            b: point(b),
+            a: point(a, ya),
+            b: point(b, yb),
         };
         let first = line[0][k];
         let last = line[line.len() - 1][k];
@@ -119,8 +112,8 @@ fn axis(at: [f32; 2], others: &[[f32; 2]], k: usize, catch: f32) -> (f32, Vec<Gu
                 vec![
                     pair_gap,
                     Guide::Gap {
-                        a: point(b),
-                        b: point(to),
+                        a: point(b, yb),
+                        b: point(to, yb),
                     },
                 ],
             );
@@ -131,8 +124,8 @@ fn axis(at: [f32; 2], others: &[[f32; 2]], k: usize, catch: f32) -> (f32, Vec<Gu
                 to,
                 vec![
                     Guide::Gap {
-                        a: point(to),
-                        b: point(a),
+                        a: point(to, ya),
+                        b: point(a, ya),
                     },
                     pair_gap,
                 ],
@@ -143,12 +136,12 @@ fn axis(at: [f32; 2], others: &[[f32; 2]], k: usize, catch: f32) -> (f32, Vec<Gu
             mid,
             vec![
                 Guide::Gap {
-                    a: point(a),
-                    b: point(mid),
+                    a: point(a, ya),
+                    b: point(mid, ya),
                 },
                 Guide::Gap {
-                    a: point(mid),
-                    b: point(b),
+                    a: point(mid, yb),
+                    b: point(b, yb),
                 },
             ],
         );
@@ -229,6 +222,23 @@ mod tests {
         assert_eq!(
             snap([128.0, 49.0], &others, Mode::Smart, 5.0).0,
             [130.0, 50.0]
+        );
+    }
+
+    #[test]
+    fn gap_guides_stay_on_the_spaced_row() {
+        // The row at y 50 spaces x; y snaps onto the control at y 54.
+        let others = [[100.0, 50.0], [160.0, 50.0], [40.0, 54.0]];
+        let (at, guides) = snap([218.0, 53.0], &others, Mode::Smart, 5.0);
+        assert_eq!(at, [220.0, 54.0]);
+        assert!(guides.contains(&Guide::Gap {
+            a: [160.0, 50.0],
+            b: [220.0, 50.0]
+        }));
+        assert!(
+            !guides
+                .iter()
+                .any(|g| matches!(g, Guide::Gap { a, .. } if a[1] == 54.0))
         );
     }
 
