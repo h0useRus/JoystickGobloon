@@ -1263,6 +1263,58 @@ size = 289743
 sha256 = "94e081a0a253cd2463bd5f08136da145ed87b2d0c6f645eca07208edf2789541"
 
 [[device]]
+id = "vkb-gladiator-nxt-l"
+name = "Gladiator NXT (left)"
+brand = "VKB"
+version = "1"
+path = "vkb/gladiator-nxt-l"
+
+[[device.match]]
+vid = 8989
+name = "Gladiator NXT L"
+
+[[device.file]]
+path = "device.gob"
+size = 2841
+sha256 = "8ba1517d15a5394b9ea9aaa1e73b887cfe3f2b3b55e7fa4dc2379d44aea161ad"
+
+[[device.file]]
+path = "inputs.gob"
+size = 717
+sha256 = "a73a63cfcfa2e3bf029c8fda3ac8d234c2c103a28880a87811415e2e9acafffd"
+
+[[device.file]]
+path = "views/main.png"
+size = 278014
+sha256 = "d967d76e02c0419c86de96534dbf10158b81feb18c74b2a8270242e0f0368173"
+
+[[device]]
+id = "vkb-gladiator-nxt-r"
+name = "Gladiator NXT (right)"
+brand = "VKB"
+version = "1"
+path = "vkb/gladiator-nxt-r"
+
+[[device.match]]
+vid = 8989
+name = "Gladiator NXT R"
+
+[[device.file]]
+path = "device.gob"
+size = 2746
+sha256 = "7f4f0cf4ceee13dffbd3fb8345b0f655517faaa62b257fec3287c278a6bd66ae"
+
+[[device.file]]
+path = "inputs.gob"
+size = 717
+sha256 = "a73a63cfcfa2e3bf029c8fda3ac8d234c2c103a28880a87811415e2e9acafffd"
+
+[[device.file]]
+path = "views/main.png"
+size = 289743
+sha256 = "94e081a0a253cd2463bd5f08136da145ed87b2d0c6f645eca07208edf2789541"
+
+[[device]]
 id = "vkb-gunfighter-mk4-f14"
 name = "Gunfighter Mk.IV F-14"
 brand = "VKB"
