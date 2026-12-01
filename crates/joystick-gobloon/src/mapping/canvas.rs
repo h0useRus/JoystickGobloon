@@ -136,14 +136,18 @@ impl Mapper {
         };
 
         // Where a drag lands: snapped onto the other controls (their drawings; spots when a
-        // spot moves), the grid with Ctrl, or free with Alt.
+        // spot moves), the grid with Ctrl, or free with Alt. What lands on the picture snaps
+        // only to points on it: a drawing beside it would leave a guide away from the control.
         let mode = ui.input(|i| snap::Mode::from_keys(&i.modifiers));
         let catch = snap::CATCH / scale;
-        let land = |raw: [f32; 2], skip: Option<&str>, spots: bool| {
+        let inside =
+            |p: &[f32; 2]| (0.0..=size.x).contains(&p[0]) && (0.0..=size.y).contains(&p[1]);
+        let land = |raw: [f32; 2], skip: Option<&str>, spots: bool, on_picture: bool| {
             let others: Vec<[f32; 2]> = controls
                 .iter()
                 .filter(|(_, c)| Some(c.id.as_str()) != skip)
                 .map(|(_, c)| if spots { c.at } else { c.drawn() })
+                .filter(|p| !on_picture || inside(p))
                 .collect();
             snap::snap(raw, &others, mode, catch)
         };
@@ -283,7 +287,7 @@ impl Mapper {
             let landing = pointer
                 .filter(|p| r.dragged() && picture.contains(*p) && group_at(*p, *input).is_none())
                 .map(|p| {
-                    let (at, guides) = land(to_picture(p), None, false);
+                    let (at, guides) = land(to_picture(p), None, false, true);
                     (on_picture(at), guides)
                 });
             let at = match (&landing, r.dragged(), ctx.pointer_latest_pos()) {
@@ -317,9 +321,9 @@ impl Mapper {
                 dropped = match group_at(p, *input) {
                     Some((group, Some(part))) => Some(Drop::Part(*input, group.id, part)),
                     Some((_, None)) => None,
-                    None => picture
-                        .contains(p)
-                        .then(|| Drop::New(*input, on_picture(land(to_picture(p), None, false).0))),
+                    None => picture.contains(p).then(|| {
+                        Drop::New(*input, on_picture(land(to_picture(p), None, false, true).0))
+                    }),
                 };
             }
             if r.secondary_clicked() {
@@ -369,7 +373,12 @@ impl Mapper {
             let (landed, guides) = if over_group {
                 (raw, Vec::new())
             } else {
-                land(raw, Some(id.as_str()), self.grip == Grip::Spot)
+                land(
+                    raw,
+                    Some(id.as_str()),
+                    self.grip == Grip::Spot,
+                    self.grip != Grip::Glyph,
+                )
             };
             *at = match self.grip {
                 Grip::Glyph => landed,

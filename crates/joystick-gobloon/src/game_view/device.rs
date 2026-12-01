@@ -364,18 +364,49 @@ fn callout_side(side: CardSide) -> style::CalloutSide {
     }
 }
 
-/// Where a card goes until it is placed by hand: beside a control moved off its spot on the side
-/// it was moved to (above or below the picture: a row there), else the side the plugin names,
-/// so its line stays short and does not cross the picture.
+/// Where a card goes until it is placed by hand: beside a control moved off the picture on the
+/// side it was moved to (above or below it: a row there), else the side the plugin names (also
+/// for a control moved a little within the picture), so its line stays short and does not cross
+/// the picture.
 fn auto_side(c: &Control, size: Vec2) -> style::CalloutSide {
     match c.glyph {
         Some([_, y]) if y < 0.0 => style::CalloutSide::Top,
         Some([_, y]) if y > size.y => style::CalloutSide::Bottom,
-        Some([x, _]) if x < size.x / 2.0 => style::CalloutSide::Left,
-        Some(_) => style::CalloutSide::Right,
-        None => match c.side {
+        Some([x, _]) if x < 0.0 => style::CalloutSide::Left,
+        Some([x, _]) if x > size.x => style::CalloutSide::Right,
+        _ => match c.side {
             gob_devices::Side::Left => style::CalloutSide::Left,
             gob_devices::Side::Right => style::CalloutSide::Right,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_keeps_the_plugins_side_unless_moved_off_the_picture() {
+        let size = Vec2::new(400.0, 300.0);
+        let control = |glyph: Option<[f32; 2]>| Control {
+            id: "trigger".into(),
+            name: "Trigger".into(),
+            kind: gob_devices::Kind::Button,
+            parts: None,
+            view: "front".into(),
+            at: [100.0, 100.0],
+            glyph,
+            side: gob_devices::Side::Left,
+            group: None,
+            look: None,
+        };
+        let side = |glyph| auto_side(&control(glyph), size);
+        assert_eq!(side(None), style::CalloutSide::Left);
+        // Moved a little, past the middle: still the plugin's side.
+        assert_eq!(side(Some([220.0, 100.0])), style::CalloutSide::Left);
+        assert_eq!(side(Some([420.0, 100.0])), style::CalloutSide::Right);
+        assert_eq!(side(Some([-20.0, 100.0])), style::CalloutSide::Left);
+        assert_eq!(side(Some([200.0, -10.0])), style::CalloutSide::Top);
+        assert_eq!(side(Some([200.0, 320.0])), style::CalloutSide::Bottom);
     }
 }

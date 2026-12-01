@@ -603,10 +603,7 @@ fn appearance(ui: &mut egui::Ui, i18n: &I18n, settings: &Settings) -> Option<Cha
         ui.label(RichText::new(icon::PAINT_BRUSH).size(style::ICON_SIZE))
             .on_hover_text(i18n.tr("settings-accent"));
         let mut rgb = settings.accent.unwrap_or(style::DEFAULT_ACCENT);
-        if egui::color_picker::color_edit_button_srgb(ui, &mut rgb)
-            .on_hover_text(i18n.tr("settings-accent"))
-            .changed()
-        {
+        if style::color_button(ui, &mut rgb, &i18n.tr("settings-accent")).changed() {
             change = Some(Change::Accent(
                 (rgb != style::DEFAULT_ACCENT).then_some(rgb),
             ));
