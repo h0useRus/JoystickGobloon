@@ -123,8 +123,19 @@ pub(super) fn running_programs() -> Vec<Program> {
 }
 
 /// Whether process `pid` still runs.
+/// One that ended but is not reaped yet (a zombie) counts as ended.
 pub(super) fn process_running(pid: u32) -> bool {
-    Path::new("/proc").join(pid.to_string()).exists()
+    std::fs::read_to_string(Path::new("/proc").join(pid.to_string()).join("stat"))
+        .ok()
+        .is_some_and(|stat| running_state(&stat))
+}
+
+/// Whether the state in a `/proc/<pid>/stat` line (the field after the command name in
+/// parentheses) is a live one: not Z (zombie) or X (dead).
+fn running_state(stat: &str) -> bool {
+    stat.rsplit_once(')')
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .is_some_and(|state| !matches!(state, "Z" | "X" | "x"))
 }
 
 /// Adds `program` unless one of the same name is listed already.
@@ -315,6 +326,15 @@ mod tests {
         assert!(is_wine_loader(Path::new("/usr/bin/wine")));
         assert!(!is_wine_loader(Path::new("/usr/bin/grep")));
         assert!(!is_wine_loader(Path::new("/usr/bin/wineserver")));
+    }
+
+    #[test]
+    fn a_zombie_is_not_running() {
+        assert!(running_state("123 (game) S 1 2 3"));
+        assert!(running_state("123 (my (odd) game) R 1 2 3"));
+        assert!(!running_state("123 (game.exe) Z 1 2 3"));
+        assert!(!running_state("123 (game) X 1"));
+        assert!(!running_state(""));
     }
 
     #[test]
