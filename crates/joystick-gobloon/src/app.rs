@@ -88,6 +88,8 @@ pub struct JoystickGobloonApp {
     /// Switching started and the watcher has not read the program in front yet: nothing
     /// switches until it has.
     front_stale: bool,
+    /// Settings changed on every frame of a drag (the accent picker): saved once this passes.
+    settings_save_at: Option<std::time::Instant>,
     /// This program's file name: it never chooses a profile.
     own_exe: String,
     autosave_writer: crate::autosave::Writer,
@@ -313,6 +315,7 @@ impl JoystickGobloonApp {
             watcher: crate::program_switch::Watcher::start(cc.egui_ctx.clone()),
             front: None,
             front_stale: false,
+            settings_save_at: None,
             own_exe: std::env::current_exe()
                 .ok()
                 .and_then(|e| e.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -2290,6 +2293,11 @@ impl JoystickGobloonApp {
             Change::Accent(accent) => {
                 self.settings.accent = accent;
                 style::apply(ctx, self.settings.theme, accent);
+                // Dragging in the picker changes it every frame: save once it rests.
+                const REST: std::time::Duration = std::time::Duration::from_millis(500);
+                self.settings_save_at = Some(std::time::Instant::now() + REST);
+                ctx.request_repaint_after(REST);
+                return;
             }
             Change::Tray => self.update_tray(ctx),
             Change::Autostart(on) => {
@@ -2343,6 +2351,9 @@ impl eframe::App for JoystickGobloonApp {
     /// stopped ([`gob_engine::wait_stopped`]).
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.activation.stop();
+        if self.settings_save_at.take().is_some() {
+            self.settings.save();
+        }
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -2384,6 +2395,15 @@ impl eframe::App for JoystickGobloonApp {
             // Placing is done.
             self.settings.overlay_pos = Some(pos);
             self.settings.save();
+        }
+        if let Some(at) = self.settings_save_at {
+            let now = std::time::Instant::now();
+            if now >= at {
+                self.settings_save_at = None;
+                self.settings.save();
+            } else {
+                ctx.request_repaint_after(at - now);
+            }
         }
         self.watch_scripts();
         self.switch_by_program(ctx);
