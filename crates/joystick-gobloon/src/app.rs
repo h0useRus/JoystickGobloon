@@ -93,8 +93,9 @@ pub struct JoystickGobloonApp {
     /// This program's file name: it never chooses a profile.
     own_exe: String,
     autosave_writer: crate::autosave::Writer,
-    /// The program whose profile runs now by switching: (its key, its name, the profile file).
-    switched: Option<(String, String, String)>,
+    /// The program whose profile runs now by switching: (its Applications entry's path, its
+    /// name, the profile file); by path, as copies of one program may have profiles of their own.
+    switched: Option<(PathBuf, String, String)>,
     /// A profile switch by program handed to the engine, waiting for its result.
     pending_switch: Option<PendingSwitch>,
     /// The program whose start activated the running profile: the profile stops when it and
@@ -116,8 +117,9 @@ pub struct JoystickGobloonApp {
     keep_alive: Option<crate::keep_alive::KeepAlive>,
     /// Activated with unsaved changes while programs have profiles: ask to save first.
     ask_switch_unsaved: bool,
-    /// The program whose waiting switch the user put off (no question again for it).
-    held_dismissed: Option<String>,
+    /// The program (its Applications entry's path) whose waiting switch the user put off (no
+    /// question again for it).
+    held_dismissed: Option<PathBuf>,
     /// Switching waits for unsaved changes (said once in the status bar).
     switch_paused: bool,
     device_baseline: Option<DeviceBaseline>,
@@ -930,7 +932,7 @@ impl JoystickGobloonApp {
                     started.programs.push((front.pid, program.clone()));
                 }
                 self.switcher.applied(&app);
-                self.switched = Some((app.key(), program.clone(), file.clone()));
+                self.switched = Some((app.path.clone(), program.clone(), file.clone()));
                 self.held_dismissed = None;
                 self.device_baseline = self.device_snapshot();
                 log::info!("{program} in front: {} runs", path.display());
@@ -1181,7 +1183,7 @@ impl JoystickGobloonApp {
                     self.switching = false;
                     self.status = self.i18n.tr("status-switch-off");
                 }
-                Some(_) => self.held_dismissed = Some(app.key()),
+                Some(_) => self.held_dismissed = Some(app.path.clone()),
                 None => {}
             }
         }
@@ -1197,7 +1199,7 @@ impl JoystickGobloonApp {
         }
         self.switcher
             .due(self.front.as_ref(), self.apps_view.apps(), &self.own_exe)
-            .filter(|a| self.held_dismissed.as_ref() != Some(&a.key()))
+            .filter(|a| self.held_dismissed.as_ref() != Some(&a.path))
             .cloned()
     }
 
@@ -2675,7 +2677,7 @@ impl eframe::App for JoystickGobloonApp {
                 // Started by a program: its profile runs already, switching goes on from it.
                 if let Some(s) = &self.started_by {
                     self.switcher.applied(&s.app);
-                    self.switched = Some((s.app.key(), s.program.clone(), s.file.clone()));
+                    self.switched = Some((s.app.path.clone(), s.program.clone(), s.file.clone()));
                 }
             } else {
                 // Stopped (by hand, the start failed, or its program ended): the programs
@@ -3033,7 +3035,7 @@ impl eframe::App for JoystickGobloonApp {
             .show(root, |ui| match self.page {
                 Page::Devices => self.devices_page(ui),
                 Page::Apps => {
-                    let running = self.switched.as_ref().map(|(key, _, _)| key.as_str());
+                    let running = self.switched.as_ref().map(|(path, _, _)| path.as_path());
                     let current = self.profile.as_ref().and_then(|p| p.path.as_deref());
                     self.apps_view
                         .show(ui, &self.i18n, &self.settings, running, current);
