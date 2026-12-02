@@ -1071,6 +1071,7 @@ game-in-window = Die Spielbelegung ist in einem eigenen Fenster geöffnet.
 game-tab-wiring = Verdrahtung
 game-tab-list = Im Spiel
 game-search = Spielaktion suchen
+search-clear = Suche leeren
 game-pick-output-hint = Klicken, um diesen Ausgang zu wählen, dann die Spielaktion, die er steuern soll.
 game-pick-action-hint = Klicken Sie nun die Spielaktion für diesen Ausgang an (weitere über die Suche).
 game-click-to-link = Klick: der gewählte Ausgang steuert diese Aktion

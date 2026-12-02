@@ -1059,6 +1059,7 @@ game-in-window = 游戏绑定已在单独窗口中打开。
 game-tab-wiring = 接线图
 game-tab-list = 游戏中
 game-search = 查找游戏操作
+search-clear = 清除搜索
 game-pick-output-hint = 点击选择此输出，然后点击它应控制的游戏操作。
 game-pick-action-hint = 现在点击此输出对应的游戏操作（更多操作请搜索）。
 game-click-to-link = 点击：所选输出控制此操作

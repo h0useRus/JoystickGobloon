@@ -107,6 +107,9 @@ impl GameView {
                             node(0, lane.top + lane.height - 1).bottom() + 1.0,
                         ),
                     );
+                    if self.refocus && self.focus.as_ref() == Some(o) {
+                        ui.scroll_to_rect(band, Some(egui::Align::Center));
+                    }
                     if !band.intersects(visible) {
                         continue;
                     }
@@ -185,6 +188,7 @@ impl GameView {
                     let resp = ui.interact(at, ui.scope_id().with(("game-out", m)), Sense::click());
                     if resp.clicked() {
                         self.picked = if picked { None } else { Some(o.clone()) };
+                        self.focus = Some(o.clone());
                     }
                     resp.on_hover_text(format!(
                         "{}\n{}",
@@ -211,6 +215,7 @@ impl GameView {
                     }
                 }
             });
+        self.refocus = false;
     }
 
     /// One game action of the schematic: a click links the picked output to it, the bin
@@ -263,6 +268,7 @@ impl GameView {
             tip.push_str(&i18n.tr("game-click-to-link"));
             if resp.clicked() {
                 add_ops(game, state, &a.id, &o, None, ops);
+                self.focus = Some(o);
                 self.picked = None;
                 self.find = None;
             }

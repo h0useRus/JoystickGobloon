@@ -1071,6 +1071,7 @@ game-in-window = Les assignations du jeu sont ouvertes dans leur propre fenêtre
 game-tab-wiring = Câblage
 game-tab-list = En jeu
 game-search = Chercher une action du jeu
+search-clear = Effacer la recherche
 game-pick-output-hint = Cliquez pour choisir cette sortie, puis sur l’action du jeu qu’elle doit piloter.
 game-pick-action-hint = Cliquez maintenant sur l’action du jeu de cette sortie (d’autres via la recherche).
 game-click-to-link = Clic : la sortie choisie pilote cette action
