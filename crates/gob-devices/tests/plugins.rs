@@ -88,6 +88,8 @@ fn vkb_names_find_their_plugin() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/devices");
     let catalog = Catalog::load(&[dir]);
     for (name, id) in [
+        (" VKBsim Gladiator NXT R  ", "vkb-gladiator-nxt-r"),
+        (" VKBsim Gladiator NXT L  ", "vkb-gladiator-nxt-l"),
         (" VKBsim Gladiator EVO R  ", "vkb-gladiator-nxt-evo-r"),
         (" VKBsim Gladiator EVO L  ", "vkb-gladiator-nxt-evo-l"),
         (" VKBsim Gladiator EVO OT R  ", "vkb-gladiator-nxt-evo-ot-r"),

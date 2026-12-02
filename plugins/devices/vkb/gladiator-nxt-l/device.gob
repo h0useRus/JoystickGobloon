@@ -1,0 +1,178 @@
+# Gladiator NXT left hand: layout and input map reused from the Gladiator NXT EVO plugin.
+# The only visual difference noted for this variant is a lever on one encoder.
+# The grip sends what VKBDevCfg sets up; controls are placed with Map Gobloon.
+id = "vkb-gladiator-nxt-l"
+name = "Gladiator NXT (left)"
+brand = "VKB"
+credit = "Product images (c) VKB-Sim, used with permission"
+version = "1"
+
+[[match]]
+vid = 0x231D
+name = "Gladiator NXT L"
+
+[[view]]
+id = "main"
+name = "Stick"
+image = "views/main.png"
+
+[[control]]
+id = "hat_1"
+name = "Hat 1"
+kind = "hat"
+at = [419, 76]
+glyph = [12, 91]
+side = "right"
+
+[[control]]
+id = "button_1"
+name = "Button 1"
+kind = "button"
+at = [443, 190]
+glyph = [658, 260]
+side = "right"
+
+[[control]]
+id = "button_2"
+name = "Button 2"
+kind = "button"
+at = [429, 215]
+glyph = [658, 294]
+side = "right"
+
+[[control]]
+id = "button_22"
+name = "Button 22"
+kind = "button"
+at = [480, 187]
+glyph = [658, 191]
+side = "right"
+
+[[control]]
+id = "button_21"
+name = "Button 21"
+kind = "button"
+at = [485, 162]
+glyph = [658, 154]
+side = "right"
+
+[[control]]
+id = "button_4"
+name = "Button 4"
+kind = "button"
+at = [507, 91]
+glyph = [658, 29]
+side = "right"
+
+[[control]]
+id = "button_3"
+name = "Button 3"
+kind = "button"
+at = [408, 137]
+glyph = [658, 91]
+side = "right"
+
+[[control]]
+id = "hat"
+name = "Hat 1"
+kind = "hat"
+parts = ["up", "right", "down", "left", "push"]
+at = [356, 116]
+glyph = [12, 181]
+side = "right"
+
+[[control]]
+id = "hat_2"
+name = "Hat 2"
+kind = "hat"
+parts = ["up", "right", "down", "left", "push"]
+at = [349, 50]
+glyph = [12, 1]
+side = "left"
+
+[[control]]
+id = "hat_3"
+name = "Hat 3"
+kind = "hat"
+parts = ["up", "right", "down", "left", "push"]
+at = [373, 253]
+glyph = [658, 375]
+side = "left"
+
+[[control]]
+id = "button_5"
+name = "Button 5"
+kind = "button"
+at = [301, 328]
+glyph = [12, 271]
+side = "right"
+
+[[control]]
+id = "button_28"
+name = "Button 28"
+kind = "button"
+at = [154, 516]
+glyph = [-38, 447]
+side = "left"
+
+[[control]]
+id = "button_27"
+name = "Button 27"
+kind = "button"
+at = [194, 532]
+glyph = [-38, 491]
+side = "left"
+
+[[control]]
+id = "button_29"
+name = "Button 29"
+kind = "button"
+at = [242, 548]
+glyph = [-38, 535]
+side = "left"
+
+[[control]]
+id = "button_24"
+name = "Button 24"
+kind = "button"
+at = [91, 620]
+glyph = [-38, 646]
+
+[[control]]
+id = "button_23"
+name = "Button 23"
+kind = "button"
+at = [111, 563]
+glyph = [-38, 589]
+
+[[control]]
+id = "axis_z"
+name = "Axis Z"
+kind = "axis"
+at = [142, 613]
+glyph = [-38, 703]
+
+[[control]]
+id = "button_26"
+name = "Button 26"
+kind = "button"
+at = [179, 650]
+glyph = [658, 623]
+side = "right"
+
+[[control]]
+id = "button_25"
+name = "Button 25"
+kind = "button"
+at = [206, 600]
+glyph = [658, 579]
+side = "right"
+
+[[control]]
+id = "axis_x"
+name = "Stick"
+kind = "stick"
+parts = ["x", "y", "twist"]
+at = [324, 484]
+glyph = [658, 491]
+side = "right"
