@@ -204,6 +204,24 @@ fn a_failed_program_is_tried_again_when_it_comes_back() {
 }
 
 #[test]
+fn copies_of_a_program_choose_their_profile_by_path() {
+    let sc = |build: &str| format!("/Games/StarCitizen/{build}/Bin64/StarCitizen.exe");
+    let apps = [
+        app(&sc("LIVE"), Some("live.xml")),
+        app(&sc("PTU"), Some("ptu.xml")),
+    ];
+    let front = |build: &str| Program::new(1, PathBuf::from(sc(build)));
+    let mut switcher = Switcher::default();
+    let mut check = |build: &str| {
+        switcher
+            .check(Some(&front(build)), &apps, OWN)
+            .and_then(|a| a.profile.clone())
+    };
+    assert_eq!(check("PTU"), Some(PathBuf::from("ptu.xml")));
+    assert_eq!(check("LIVE"), Some(PathBuf::from("live.xml")));
+}
+
+#[test]
 fn controllers_of_the_profile_that_change() {
     let s = |id: &str, by: Option<&str>| Served {
         id: id.into(),
