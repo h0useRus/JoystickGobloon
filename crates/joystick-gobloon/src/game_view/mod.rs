@@ -467,7 +467,8 @@ impl GameView {
                 &i18n.tr("search-clear"),
                 220.0,
             );
-            if search.changed() {
+            // Only the schematic scrolls back to its output; it clears the flag once drawn.
+            if search.changed() && self.tab == Tab::Wiring {
                 self.refocus = true;
             }
             ui.add_space(style::SPACE_M);
