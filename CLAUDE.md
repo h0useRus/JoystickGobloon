@@ -196,7 +196,8 @@ branch (16.x) - read it for behavior. Work on ONE crate per session.
   is built from plugins/devices/index.gob, update it with new pictures), emulation.html = virtual joysticks and
   hiding, learn.html = every action with a
   picture of its editor in site/img/actions/, the right panel cropped from a 1102x732 window; screenshots in
-  site/img/). README.md is a short overview linking there; no Markdown docs besides docs/CODE_SIGNING.md.
+  site/img/). README.md is a short overview linking there; no Markdown docs besides docs/CODE_SIGNING.md and the GitHub
+  community files in .github/ (CONTRIBUTING.md, issue forms in ISSUE_TEMPLATE/, pull_request_template.md).
   No experimental actions on the site
 - tests/fixtures   sample_r14.xml (ours); local/ = personal profiles, gitignored, tested if present
 - ref/             cloned upstream sources (gitignored) - read specific files instead of web search
