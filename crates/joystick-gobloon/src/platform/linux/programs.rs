@@ -100,8 +100,10 @@ pub(super) fn foreground_program() -> Option<Program> {
     process(pid)
 }
 
-pub(super) fn running_programs() -> Vec<Program> {
-    let mut programs = with_x(|x| {
+/// The programs with an X11 window (`_NET_CLIENT_LIST`); `None` when the X server cannot be
+/// reached.
+fn window_programs() -> Option<Vec<Program>> {
+    with_x(|x| {
         let windows = x.values(x.root, x.clients, AtomEnum::WINDOW)?;
         let mut programs: Vec<Program> = Vec::new();
         for pid in windows.into_iter().filter_map(|w| window_pid(x, w)) {
@@ -113,10 +115,13 @@ pub(super) fn running_programs() -> Vec<Program> {
         }
         Some(programs)
     })
-    .unwrap_or_default();
+}
+
+pub(super) fn running_programs() -> Vec<Program> {
+    let mut programs = window_programs().unwrap_or_default();
     // Wine programs with a native Wayland window have none in X11 (Wayland sessions only:
     // under X11 a windowless Wine process is a helper, not a program to pick).
-    for program in hidden_programs() {
+    for program in hidden_programs_besides(&programs) {
         push_new(&mut programs, program);
     }
     programs
@@ -128,6 +133,11 @@ pub(super) fn process_running(pid: u32) -> bool {
     std::fs::read_to_string(Path::new("/proc").join(pid.to_string()).join("stat"))
         .ok()
         .is_some_and(|stat| running_state(&stat))
+}
+
+/// When process `pid` started, in clock ticks after boot.
+pub(super) fn process_started(pid: u32) -> Option<u64> {
+    start_time(&Path::new("/proc").join(pid.to_string()))
 }
 
 /// Whether the state in a `/proc/<pid>/stat` line (the field after the command name in
@@ -148,14 +158,36 @@ fn push_new(programs: &mut Vec<Program>, program: Program) {
     }
 }
 
-/// The Wine programs running, newest first, when this is a Wayland session: X11 does not see a
-/// Wine program with a native Wayland window, so one of these may be in front when
-/// [`foreground_program`] reads none. Under X11 none reads as the desktop: empty there.
+/// The Wine programs with no X11 window, newest first, when this is a Wayland session: X11
+/// does not see a Wine program with a native Wayland window, so one of these may be in front
+/// when [`foreground_program`] reads none. Under X11 none reads as the desktop: empty there.
 pub(super) fn hidden_programs() -> Vec<Program> {
-    if std::env::var_os("WAYLAND_DISPLAY").is_none_or(|d| d.is_empty()) {
+    if !wayland() {
         return Vec::new();
     }
-    wine_programs()
+    hidden_programs_besides(&window_programs().unwrap_or_default())
+}
+
+fn wayland() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty())
+}
+
+/// [`hidden_programs`] given the programs with an X11 window (`seen`): a Wine program with
+/// one there (under XWayland) is not hidden, so it never counts as in front unseen.
+fn hidden_programs_besides(seen: &[Program]) -> Vec<Program> {
+    if !wayland() {
+        return Vec::new();
+    }
+    without_seen(wine_programs(), seen)
+}
+
+/// `programs` less those of the same name as one in `seen` (the game's other processes count
+/// as the game).
+fn without_seen(programs: Vec<Program>, seen: &[Program]) -> Vec<Program> {
+    programs
+        .into_iter()
+        .filter(|p| !seen.iter().any(|s| s.name.eq_ignore_ascii_case(&p.name)))
+        .collect()
 }
 
 /// The Windows programs running under Wine, newest first, one per .exe name; Wine's own
@@ -326,6 +358,22 @@ mod tests {
         assert!(is_wine_loader(Path::new("/usr/bin/wine")));
         assert!(!is_wine_loader(Path::new("/usr/bin/grep")));
         assert!(!is_wine_loader(Path::new("/usr/bin/wineserver")));
+    }
+
+    #[test]
+    fn wine_programs_with_an_x11_window_are_not_hidden() {
+        let program = |pid, name: &str| {
+            let mut p = Program::new(pid, PathBuf::from(format!("/games/{name}")));
+            p.name = name.to_string();
+            p
+        };
+        let wine = vec![program(10, "Newer.exe"), program(11, "Older.exe")];
+        let seen = [program(12, "NEWER.EXE"), program(13, "firefox")];
+        let hidden = without_seen(wine, &seen);
+        assert_eq!(
+            hidden.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["Older.exe"]
+        );
     }
 
     #[test]

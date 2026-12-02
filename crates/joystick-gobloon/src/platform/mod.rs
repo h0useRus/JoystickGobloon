@@ -127,6 +127,11 @@ pub(crate) trait Desktop {
     fn wait_for_process(pid: u32, timeout: Duration);
     /// Whether process `pid` still runs.
     fn process_running(pid: u32) -> bool;
+    /// When process `pid` started, in any unit that tells two processes with the same id
+    /// apart; `None` when it does not run or the system does not tell.
+    fn process_started(_pid: u32) -> Option<u64> {
+        None
+    }
 
     /// The program in the foreground (its window has the focus); `None` when there is none or
     /// the system does not tell.
@@ -390,6 +395,42 @@ pub(crate) fn run_installer(setup: &Path) -> Result<(), String> {
 
 pub(crate) fn process_running(pid: u32) -> bool {
     Current::process_running(pid)
+}
+
+/// A process, told apart from a later one the system gives the same id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Process {
+    pub pid: u32,
+    /// When it started ([`Desktop::process_started`]); `None` when that could not be read.
+    started: Option<u64>,
+}
+
+impl Process {
+    /// Process `pid` as it runs now.
+    pub fn of(pid: u32) -> Self {
+        Self {
+            pid,
+            started: Current::process_started(pid),
+        }
+    }
+
+    /// Whether `pid` names this process (not a later one with its id).
+    pub fn is(&self, pid: u32) -> bool {
+        self.pid == pid && Self::of(pid).same_start(self)
+    }
+
+    /// Whether this process still runs (its id not taken by another one meanwhile).
+    pub fn running(&self) -> bool {
+        Current::process_running(self.pid) && Self::of(self.pid).same_start(self)
+    }
+
+    /// Start times differ only when both are known.
+    fn same_start(&self, other: &Self) -> bool {
+        match (self.started, other.started) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        }
+    }
 }
 
 pub(crate) fn wait_for_process(pid: u32, timeout: Duration) {
