@@ -189,14 +189,14 @@ impl AppsView {
         });
     }
 
-    /// `running`: [`AppEntry::key`] of the program whose profile runs now (highlighted);
+    /// `running`: path of the Applications entry whose profile runs now (highlighted);
     /// `current`: the profile open in the window, offered in the profile lists.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         i18n: &I18n,
         settings: &Settings,
-        running: Option<&str>,
+        running: Option<&Path>,
         current: Option<&Path>,
     ) {
         if !self.loaded {
@@ -262,7 +262,7 @@ impl AppsView {
             .and_then(|p| self.modes.get(p))
             .map_or(&[][..], Vec::as_slice);
         let frame = egui::Frame::new()
-            .fill(if running == Some(other.key().as_str()) {
+            .fill(if running.is_some_and(|r| same_path(r, &other.path)) {
                 ui.visuals().selection.bg_fill.gamma_multiply(0.35)
             } else {
                 egui::Color32::TRANSPARENT
@@ -298,7 +298,7 @@ impl AppsView {
                     if app.is_other() {
                         continue;
                     }
-                    let is_running = running == Some(app.key().as_str());
+                    let is_running = running.is_some_and(|r| same_path(r, &app.path));
                     let fill = if is_running {
                         ui.visuals().selection.bg_fill.gamma_multiply(0.35)
                     } else if i % 2 == 1 {
