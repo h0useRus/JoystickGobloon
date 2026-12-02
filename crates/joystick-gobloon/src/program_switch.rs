@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eframe::egui;
+use gob_hide::same_path;
 
 use crate::platform::Program;
 use crate::settings::{AppEntry, program_key};
@@ -184,15 +185,15 @@ pub fn choose<'a>(
     if key == program_key(own) {
         return None;
     }
-    let mut named = apps
-        .iter()
-        .filter(|a| !a.is_other() && a.profile.is_some() && a.key() == key);
-    // Copies of one program (a live and a test build) may have profiles of their own: the
-    // entry of the copy running wins, else the first of its name.
-    let first = named.clone().next();
-    named
-        .find(|a| gob_hide::same_path(&a.path, &front.path))
-        .or(first)
+    let listed = || {
+        apps.iter()
+            .filter(|a| !a.is_other() && a.profile.is_some() && a.key() == key)
+    };
+    // Copies of one program with profiles of their own (a game's live and test builds): the
+    // one at the program's path, else the first.
+    listed()
+        .find(|a| same_path(&a.path, &front.path))
+        .or_else(|| listed().next())
         .or_else(other)
 }
 
@@ -206,11 +207,11 @@ pub fn starter<'a>(front: &Program, apps: &'a [AppEntry], own: &str) -> Option<&
 /// that program (alt-tab) keeps the profile as it runs, mode changes included.
 #[derive(Default)]
 pub struct Switcher {
-    /// Path of the Applications entry whose profile was applied last (by path: copies of one
-    /// program may have profiles of their own).
+    /// Path of the program whose profile was applied last (copies of one program may have
+    /// profiles of their own).
     applied: Option<PathBuf>,
-    /// The entry whose profile could not be applied; tried again when its program comes to
-    /// the front again.
+    /// The program whose profile could not be applied; tried again when it comes to the front
+    /// again.
     failed: Option<PathBuf>,
 }
 
@@ -244,11 +245,10 @@ impl Switcher {
         apps: &'a [AppEntry],
         own: &str,
     ) -> Option<&'a AppEntry> {
-        let is = |p: &Option<PathBuf>, app: &AppEntry| {
-            p.as_ref()
-                .is_some_and(|p| gob_hide::same_path(p, &app.path))
-        };
-        choose(front, apps, own).filter(|app| !is(&self.applied, app) && !is(&self.failed, app))
+        choose(front, apps, own).filter(|app| {
+            let path = Some(&app.path);
+            self.applied.as_ref() != path && self.failed.as_ref() != path
+        })
     }
 }
 
