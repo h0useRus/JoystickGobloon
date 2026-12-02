@@ -156,12 +156,18 @@ impl GameView {
                         );
                         if tag > 0.0 {
                             draw_tag(&painter, at, tag, route, look.accent);
+                        }
+                        if tag > 0.0 || !i.descriptions.is_empty() {
+                            let mut tip = i.label.clone();
+                            for line in std::iter::once(route)
+                                .filter(|r| !r.is_empty())
+                                .chain(i.descriptions.iter().map(String::as_str))
+                            {
+                                tip.push('\n');
+                                tip.push_str(line);
+                            }
                             ui.interact(at, ui.scope_id().with(("game-in", m, k)), Sense::hover())
-                                .on_hover_text(format!(
-                                    "{}
-{route}",
-                                    i.label
-                                ));
+                                .on_hover_text(tip);
                         }
                     }
                     let picked = self.picked.as_ref() == Some(o);
@@ -190,11 +196,14 @@ impl GameView {
                         self.picked = if picked { None } else { Some(o.clone()) };
                         self.focus = Some(o.clone());
                     }
-                    resp.on_hover_text(format!(
-                        "{}\n{}",
-                        output_name(i18n, o),
-                        i18n.tr("game-pick-output-hint")
-                    ));
+                    let mut tip = output_name(i18n, o);
+                    for d in &graph.output_descriptions[m] {
+                        tip.push('\n');
+                        tip.push_str(d);
+                    }
+                    tip.push('\n');
+                    tip.push_str(&i18n.tr("game-pick-output-hint"));
+                    resp.on_hover_text(tip);
                     for (k, r) in lane.actions.iter().enumerate() {
                         let a = &graph.actions[*r];
                         let v = lit.max(self.fade(&a.id, now));

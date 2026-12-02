@@ -2088,6 +2088,46 @@ fn description(root: &Action) -> Option<String> {
         .map(String::from)
 }
 
+/// Every description of a binding, once each: its configurations' root labels, then the texts
+/// of the Description actions in their action trees.
+pub(crate) fn binding_descriptions(
+    index: &HashMap<&str, &Action>,
+    binding: &gob_core::InputBinding,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |text: String| {
+        if !out.contains(&text) {
+            out.push(text);
+        }
+    };
+    for cfg in &binding.configs {
+        if let Some(text) = index
+            .get(cfg.root_action.as_str())
+            .and_then(|r| description(r))
+        {
+            add(text);
+        }
+    }
+    for cfg in &binding.configs {
+        let mut stack = vec![cfg.root_action.as_str()];
+        let mut visited = HashSet::new();
+        while let Some(id) = stack.pop() {
+            let Some(action) = index.get(id).filter(|_| visited.insert(id)) else {
+                continue;
+            };
+            // Children in order: the stack pops the last pushed first.
+            stack.extend(action.child_ids().into_iter().rev());
+            if let gob_core::ActionKind::Description { text } = action.kind() {
+                let text = text.trim();
+                if !text.is_empty() {
+                    add(text.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The chip's tooltip: the action's name, plus the target of a vJoy mapping
 /// (e.g. "Map to virtual stick: JoyGob 1 A2") or the text of a description.
 fn chip_text(i18n: &I18n, a: &Action, vjoy_names: &HashMap<u32, String>) -> String {
