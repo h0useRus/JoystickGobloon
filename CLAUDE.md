@@ -7,7 +7,7 @@ branch (16.x) - read it for behavior. Work on ONE crate per session.
 
 ## Layout
 - gob-ui + gob-i18n live in the shared repo h0useRus/gobloon-common-ui (also used by Keyboard Gobloon), taken by git tag
-  in `[workspace.dependencies]` (now `v0.7.1`); move the tag on purpose. Local work on both: clone it to
+  in `[workspace.dependencies]` (now `v0.8.0`); move the tag on purpose. Local work on both: clone it to
   `..\gobloon-common-ui`, rename the gitignored `.cargo/config.toml.off` to `config.toml` (a `[patch]` to its crates by
   path) and back when done; Cargo.lock changes while it is on, don't commit that. Its gallery example
   (`cargo run -p gob-ui --example gallery` there) shows every widget. egui upgrades start there; both apps move together.
@@ -196,7 +196,8 @@ branch (16.x) - read it for behavior. Work on ONE crate per session.
   is built from plugins/devices/index.gob, update it with new pictures), emulation.html = virtual joysticks and
   hiding, learn.html = every action with a
   picture of its editor in site/img/actions/, the right panel cropped from a 1102x732 window; screenshots in
-  site/img/). README.md is a short overview linking there; no Markdown docs besides docs/CODE_SIGNING.md.
+  site/img/). README.md is a short overview linking there; no Markdown docs besides docs/CODE_SIGNING.md and the GitHub
+  community files in .github/ (CONTRIBUTING.md, issue forms in ISSUE_TEMPLATE/, pull_request_template.md).
   No experimental actions on the site
 - tests/fixtures   sample_r14.xml (ours); local/ = personal profiles, gitignored, tested if present
 - ref/             cloned upstream sources (gitignored) - read specific files instead of web search

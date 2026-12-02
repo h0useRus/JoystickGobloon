@@ -1,0 +1,45 @@
+name: Game bindings
+description: Something wrong on the Game bindings page, or a game you would like it to support.
+labels: [game bindings]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The Game bindings page reads and writes a game's own bindings files, through one plugin per game. Several
+        plugins were made from files people shared, without the game installed, so your files help a lot.
+        Supported games: [Game bindings](https://h0userus.github.io/joystick-gobloon/game.html).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is it about?
+      options:
+        - A supported game reads or writes something wrong
+        - A game I would like to see supported
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game and version
+      placeholder: Game name, its version or patch, the store (Steam, own launcher…)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Joystick Gobloon version
+      description: Settings > About.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, or what the game needs
+      description: For a wrong binding, which action and what you expected. For a new game, where it keeps its bindings, if you know.
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: The game's bindings file
+      description: |
+        Drag it in here (zip it if GitHub refuses it). Joystick Gobloon keeps a copy of every file it changes
+        next to it (`<file>.gobak-<date>`): attaching both, before and after, is the most useful.

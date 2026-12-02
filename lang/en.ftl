@@ -1071,6 +1071,7 @@ game-in-window = The game bindings are open in their own window.
 game-tab-wiring = Wiring
 game-tab-list = In game
 game-search = Find a game action
+search-clear = Clear the search
 game-pick-output-hint = Click to pick this output, then click the game action it should drive.
 game-pick-action-hint = Now click the game action this output drives (find more with the search).
 game-click-to-link = Click: the picked output drives this action

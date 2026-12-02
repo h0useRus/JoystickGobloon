@@ -166,6 +166,10 @@ impl super::Desktop for Desktop {
         programs::process_running(pid)
     }
 
+    fn process_started(pid: u32) -> Option<u64> {
+        programs::process_started(pid)
+    }
+
     fn foreground_program() -> Option<super::Program> {
         programs::foreground_program()
     }

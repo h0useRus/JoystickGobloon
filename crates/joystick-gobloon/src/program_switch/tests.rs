@@ -250,3 +250,28 @@ fn controllers_of_the_profile_that_change() {
         ]
     );
 }
+
+#[test]
+fn the_running_copy_of_a_program_chooses_its_own_profile() {
+    let apps = vec![
+        app("C:/Games/Live/Game.exe", Some("live.xml")),
+        app("C:/Games/Test/Game.exe", Some("test.xml")),
+    ];
+    let copy = |dir: &str| Program::new(1, PathBuf::from(format!("C:/Games/{dir}/Game.exe")));
+    let profile = |p: &Program| starter(p, &apps, OWN).and_then(|a| a.profile.clone());
+    assert_eq!(profile(&copy("Test")), Some(PathBuf::from("test.xml")));
+    assert_eq!(profile(&copy("Live")), Some(PathBuf::from("live.xml")));
+    // Another copy not listed: the first entry of its name.
+    assert_eq!(profile(&copy("Old")), Some(PathBuf::from("live.xml")));
+    // Switching between the copies applies each one's profile.
+    let mut switcher = Switcher::default();
+    let live = copy("Live");
+    let test = copy("Test");
+    assert!(switcher.check(Some(&live), &apps, OWN).is_some());
+    assert!(switcher.check(Some(&live), &apps, OWN).is_none());
+    let chosen = switcher.check(Some(&test), &apps, OWN);
+    assert_eq!(
+        chosen.map(|a| a.path.clone()),
+        Some(PathBuf::from("C:/Games/Test/Game.exe"))
+    );
+}

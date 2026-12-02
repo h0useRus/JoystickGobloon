@@ -420,9 +420,22 @@ impl Mapper {
             for guide in &self.guides {
                 draw_guide(&painter, accent, guide, &to_screen);
             }
+            // The waiting numbers fill the corner row while one of them is dragged: the hint
+            // goes below it then.
+            let (at, align) = if self.moving.is_some() {
+                (
+                    corner.right_center() - Vec2::new(4.0, 0.0),
+                    Align2::RIGHT_CENTER,
+                )
+            } else {
+                (
+                    corner.right_bottom() + Vec2::new(-4.0, 4.0),
+                    Align2::RIGHT_TOP,
+                )
+            };
             painter.text(
-                corner.right_center() - Vec2::new(4.0, 0.0),
-                Align2::RIGHT_CENTER,
+                at,
+                align,
                 i18n.tr("map-snap-hint"),
                 FontId::proportional(12.0),
                 visuals.weak_text_color(),

@@ -127,6 +127,26 @@ pub(super) fn process_running(pid: u32) -> bool {
     }
 }
 
+/// When process `pid` started (its creation time in 100 ns steps); `None` when this process
+/// may not ask (protected) or it does not run.
+pub(super) fn process_started(pid: u32) -> Option<u64> {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::GetProcessTimes;
+    // SAFETY: the handle is checked and closed; the times are written into locals.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut created, mut exited, mut kernel, mut user) = (
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+        );
+        let ok = GetProcessTimes(h, &mut created, &mut exited, &mut kernel, &mut user).is_ok();
+        let _ = CloseHandle(h);
+        ok.then(|| (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+    }
+}
+
 pub(super) fn running_programs() -> Vec<Program> {
     unsafe extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
         // SAFETY: `list` is the Vec passed to EnumWindows below, alive during the call.

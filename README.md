@@ -104,8 +104,10 @@ cargo run -p joystick-gobloon        # debug build
 cargo test --workspace
 ```
 
-Translations are [Fluent](https://projectfluent.org/) files in [`lang/`](lang): copy `en.ftl` to `<code>.ftl`,
-translate it and put the `lang` folder next to the executable, or open a pull request.
+## Contributing
+
+Bug reports, ideas, controller pictures, translations and code are all welcome. The
+[contribution guide](.github/CONTRIBUTING.md) explains how, in a few minutes, and most of it needs no programming.
 
 ## Credits
 
