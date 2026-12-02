@@ -5,6 +5,7 @@
 //! game with a native Wayland window), the newest of them with a profile counts as in front,
 //! unless a window of Joystick Gobloon itself has the focus.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
@@ -183,8 +184,15 @@ pub fn choose<'a>(
     if key == program_key(own) {
         return None;
     }
-    apps.iter()
-        .find(|a| !a.is_other() && a.profile.is_some() && a.key() == key)
+    let mut named = apps
+        .iter()
+        .filter(|a| !a.is_other() && a.profile.is_some() && a.key() == key);
+    // Copies of one program (a live and a test build) may have profiles of their own: the
+    // entry of the copy running wins, else the first of its name.
+    let first = named.clone().next();
+    named
+        .find(|a| gob_hide::same_path(&a.path, &front.path))
+        .or(first)
         .or_else(other)
 }
 
@@ -198,11 +206,12 @@ pub fn starter<'a>(front: &Program, apps: &'a [AppEntry], own: &str) -> Option<&
 /// that program (alt-tab) keeps the profile as it runs, mode changes included.
 #[derive(Default)]
 pub struct Switcher {
-    /// [`AppEntry::key`] of the program whose profile was applied last.
-    applied: Option<String>,
-    /// The program whose profile could not be applied; tried again when it comes to the front
-    /// again.
-    failed: Option<String>,
+    /// Path of the Applications entry whose profile was applied last (by path: copies of one
+    /// program may have profiles of their own).
+    applied: Option<PathBuf>,
+    /// The entry whose profile could not be applied; tried again when its program comes to
+    /// the front again.
+    failed: Option<PathBuf>,
 }
 
 impl Switcher {
@@ -219,13 +228,13 @@ impl Switcher {
 
     /// `app`'s profile runs now.
     pub fn applied(&mut self, app: &AppEntry) {
-        self.applied = Some(app.key());
+        self.applied = Some(app.path.clone());
         self.failed = None;
     }
 
     /// `app`'s profile could not be applied.
     pub fn failed(&mut self, app: &AppEntry) {
-        self.failed = Some(app.key());
+        self.failed = Some(app.path.clone());
     }
 
     /// The program whose profile [`Self::check`] would apply now, without applying it.
@@ -235,10 +244,11 @@ impl Switcher {
         apps: &'a [AppEntry],
         own: &str,
     ) -> Option<&'a AppEntry> {
-        choose(front, apps, own).filter(|app| {
-            let key = Some(app.key());
-            self.applied != key && self.failed != key
-        })
+        let is = |p: &Option<PathBuf>, app: &AppEntry| {
+            p.as_ref()
+                .is_some_and(|p| gob_hide::same_path(p, &app.path))
+        };
+        choose(front, apps, own).filter(|app| !is(&self.applied, app) && !is(&self.failed, app))
     }
 }
 
