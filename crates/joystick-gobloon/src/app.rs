@@ -153,6 +153,8 @@ pub struct JoystickGobloonApp {
     media: gob_engine::Media,
     leds: crate::leds::Leds,
     tray: Option<crate::tray::Tray>,
+    /// The system cannot show a tray icon (a library missing): Settings says so.
+    tray_missing: bool,
     /// The window was shown from outside winit (tray, second start): sync it next frame.
     restored: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Started at logon with a tray icon: frames left in which the window is hidden again
@@ -391,6 +393,7 @@ impl JoystickGobloonApp {
             updater: Default::default(),
             update: None,
             tray: None,
+            tray_missing: crate::platform::tray_supported().is_err(),
             restored: Default::default(),
             hide_frames: 0,
             main_window,
@@ -3214,6 +3217,7 @@ impl eframe::App for JoystickGobloonApp {
                             voice: &mut self.voice_panel,
                             overlay: &mut self.overlay,
                             osc: self.input.osc_status(),
+                            tray_missing: self.tray_missing,
                         },
                     );
                     if let Some(change) = change {

@@ -645,6 +645,7 @@ settings-tray = Показывать значок в трее
 settings-close-to-tray = Закрывать в трей
 settings-minimize-to-tray = Сворачивать в трей
 settings-tray-double-click = Двойной клик активирует профиль
+settings-tray-missing = Трей недоступен: установите библиотеку AppIndicator (libayatana-appindicator) и перезапустите
 settings-tray-title = Значок в трее
 settings-autostart = Запускать при входе в систему (свёрнутым)
 settings-activate-on-start = Активировать профиль при запуске

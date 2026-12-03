@@ -61,6 +61,8 @@ pub struct Attached<'a> {
     pub overlay: &'a mut crate::overlay::Overlay,
     /// Whether OSC messages are received now.
     pub osc: gob_input::OscStatus,
+    /// The system cannot show a tray icon: the tray options say why and wait.
+    pub tray_missing: bool,
 }
 
 pub fn show(
@@ -120,7 +122,7 @@ pub fn show(
         SettingsTab::Appearance => {
             let change = appearance(ui, i18n, settings);
             ui.add_space(18.0);
-            tray_section(ui, i18n, settings).or(change)
+            tray_section(ui, i18n, settings, attached.tray_missing).or(change)
         }
         SettingsTab::General => {
             let change = general(ui, i18n, settings, attached.polls_devices);
@@ -546,28 +548,45 @@ fn general(
 }
 
 /// Tray icon options (Appearance tab).
-fn tray_section(ui: &mut egui::Ui, i18n: &I18n, settings: &mut Settings) -> Option<Change> {
+/// `missing`: the system cannot show one; the options below the switch wait for it.
+fn tray_section(
+    ui: &mut egui::Ui,
+    i18n: &I18n,
+    settings: &mut Settings,
+    missing: bool,
+) -> Option<Change> {
     section_title(ui, icon::TRAY, &i18n.tr("settings-tray-title"));
     let tray = ui.add(style::switch(
         &mut settings.show_tray,
         i18n.tr("settings-tray"),
     ));
+    if missing {
+        ui.label(
+            RichText::new(format!(
+                "{}  {}",
+                icon::WARNING,
+                i18n.tr("settings-tray-missing")
+            ))
+            .weak(),
+        );
+    }
+    let usable = settings.show_tray && !missing;
     let close = ui.add_enabled(
-        settings.show_tray,
+        usable,
         style::switch(
             &mut settings.close_to_tray,
             i18n.tr("settings-close-to-tray"),
         ),
     );
     let minimize = ui.add_enabled(
-        settings.show_tray,
+        usable,
         style::switch(
             &mut settings.minimize_to_tray,
             i18n.tr("settings-minimize-to-tray"),
         ),
     );
     let double_click = ui.add_enabled(
-        settings.show_tray,
+        usable,
         style::switch(
             &mut settings.tray_double_click_activates,
             i18n.tr("settings-tray-double-click"),
@@ -813,4 +832,40 @@ fn about(
         ui.label(RichText::new(i18n.tr("about-license")).weak());
     });
     channel_changed
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    use super::*;
+
+    /// Whether the tray options say why they wait, and whether "Close to tray" may be switched.
+    fn tray_options(missing: bool) -> (bool, bool) {
+        let i18n = I18n::new(crate::LANGUAGES, None);
+        let (note, close) = (
+            i18n.tr("settings-tray-missing"),
+            i18n.tr("settings-close-to-tray"),
+        );
+        let mut settings = Settings {
+            show_tray: true,
+            ..Settings::default()
+        };
+        let mut h = Harness::builder()
+            .with_context_setup(|ctx| crate::style::install_fonts(ctx, false))
+            .build_ui(move |ui| {
+                tray_section(ui, &i18n, &mut settings, missing);
+            });
+        h.run();
+        let told = h.query_by_label_contains(&note).is_some();
+        let usable = !h.get_by_label(&close).accesskit_node().is_disabled();
+        (told, usable)
+    }
+
+    #[test]
+    fn without_a_tray_the_tray_options_say_why_and_wait() {
+        assert_eq!(tray_options(true), (true, false));
+        assert_eq!(tray_options(false), (false, true));
+    }
 }

@@ -637,6 +637,7 @@ settings-tray = Show the tray icon
 settings-close-to-tray = Close to the tray
 settings-minimize-to-tray = Minimize to the tray
 settings-tray-double-click = Double click activates the profile
+settings-tray-missing = No tray here: install the AppIndicator library (libayatana-appindicator) and restart
 settings-tray-title = Tray icon
 settings-autostart = Start at logon (minimized)
 settings-activate-on-start = Activate the profile on startup
