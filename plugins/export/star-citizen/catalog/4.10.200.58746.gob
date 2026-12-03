@@ -1168,7 +1168,7 @@ default = ["js1_button1", "kb1_mouse1"]
 [[action]]
 id = "spaceship_docking/v_toggle_docking_request"
 category = "Flight - Docking"
-name = "Docking\\n(Initiate)"
+name = "Docking (Initiate)"
 default = ["kb1_ralt+n"]
 
 [[action]]
@@ -2423,12 +2423,12 @@ default = ["kb1_l"]
 [[action]]
 id = "lights_controller/v_lights_on"
 category = "Lights"
-name = "Headlights\\n(Enable) (v_lights_on)"
+name = "Headlights (Enable) (v_lights_on)"
 
 [[action]]
 id = "lights_controller/v_lights_off"
 category = "Lights"
-name = "Headlights\\n(Enable) (v_lights_off)"
+name = "Headlights (Enable) (v_lights_off)"
 
 [[action]]
 id = "stopwatch/stopwatch_reset"
@@ -2818,7 +2818,7 @@ default = ["kb1_ralt+h"]
 [[action]]
 id = "player/toggleAttachHelmet"
 category = "On Foot - All"
-name = "Helmet\\n(Equip)"
+name = "Helmet (Equip)"
 default = ["kb1_lalt+h"]
 
 [[action]]
