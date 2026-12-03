@@ -637,6 +637,7 @@ settings-tray = Mostrar el icono en la bandeja
 settings-close-to-tray = Cerrar a la bandeja
 settings-minimize-to-tray = Minimizar a la bandeja
 settings-tray-double-click = Doble clic activa el perfil
+settings-tray-missing = No hay bandeja: instala la biblioteca AppIndicator (libayatana-appindicator) y reinicia
 settings-tray-title = Icono de la bandeja
 settings-autostart = Iniciar al iniciar sesión (minimizado)
 settings-activate-on-start = Activar el perfil al iniciar

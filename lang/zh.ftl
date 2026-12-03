@@ -625,6 +625,7 @@ settings-tray = 显示托盘图标
 settings-close-to-tray = 关闭时最小化到托盘
 settings-minimize-to-tray = 最小化到托盘
 settings-tray-double-click = 双击激活配置文件
+settings-tray-missing = 托盘不可用：请安装 AppIndicator 库（libayatana-appindicator）并重新启动
 settings-tray-title = 托盘图标
 settings-autostart = 登录时启动（最小化）
 settings-activate-on-start = 启动时激活配置文件

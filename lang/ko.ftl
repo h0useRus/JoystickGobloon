@@ -625,6 +625,7 @@ settings-tray = 트레이 아이콘 표시
 settings-close-to-tray = 닫을 때 트레이로
 settings-minimize-to-tray = 최소화할 때 트레이로
 settings-tray-double-click = 두 번 클릭하면 프로필 활성화
+settings-tray-missing = 트레이를 사용할 수 없음: AppIndicator 라이브러리(libayatana-appindicator)를 설치하고 다시 시작하세요
 settings-tray-title = 트레이 아이콘
 settings-autostart = 로그인 시 시작 (최소화)
 settings-activate-on-start = 시작할 때 프로필 활성화

@@ -86,6 +86,8 @@ pub struct JoystickGobloonApp {
     watcher: crate::program_switch::Watcher,
     /// The program in front, as the watcher last said.
     front: Option<crate::platform::Program>,
+    /// The watcher was on last frame: turned on again, its old reading of the front is dropped.
+    watching: bool,
     /// Switching started and the watcher has not read the program in front yet: nothing
     /// switches until it has.
     front_stale: bool,
@@ -153,6 +155,8 @@ pub struct JoystickGobloonApp {
     media: gob_engine::Media,
     leds: crate::leds::Leds,
     tray: Option<crate::tray::Tray>,
+    /// The system cannot show a tray icon (a library missing): Settings says so.
+    tray_missing: bool,
     /// The window was shown from outside winit (tray, second start): sync it next frame.
     restored: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Started at logon with a tray icon: frames left in which the window is hidden again
@@ -351,6 +355,7 @@ impl JoystickGobloonApp {
             switcher: Default::default(),
             watcher: crate::program_switch::Watcher::start(cc.egui_ctx.clone()),
             front: None,
+            watching: false,
             front_stale: false,
             settings_save_at: None,
             started_by: None,
@@ -391,6 +396,7 @@ impl JoystickGobloonApp {
             updater: Default::default(),
             update: None,
             tray: None,
+            tray_missing: crate::platform::tray_supported().is_err(),
             restored: Default::default(),
             hide_frames: 0,
             main_window,
@@ -653,7 +659,15 @@ impl JoystickGobloonApp {
         let wanted = self.switching && active && any_profile;
         // With no profile active, the program in front may start one.
         let may_start = self.settings.program_starts_profile && !active && any_profile;
-        self.watcher.set_enabled(wanted || may_start);
+        let watch = wanted || may_start;
+        if watch && !self.watching {
+            // What it read before it was off is old: nothing counts until it reads again.
+            let _ = self.watcher.changed();
+            self.watcher.refresh();
+            self.front_stale = true;
+        }
+        self.watching = watch;
+        self.watcher.set_enabled(watch);
         // Not in the frame the profile stopped: `logic` first holds back what runs then.
         let may_start = may_start && !self.was_active;
         if wanted || may_start {
@@ -872,7 +886,18 @@ impl JoystickGobloonApp {
                 self.no_start_pids.push(process);
             }
         }
-        // The other running programs: listing them may take a while, so off this thread.
+        // The other running programs: listing them may take a while, so off this thread. Not
+        // needed while no program may start a profile.
+        let starts = self.settings.program_starts_profile
+            && self
+                .apps_view
+                .apps()
+                .iter()
+                .any(|a| !a.is_other() && a.profile.is_some());
+        if !starts {
+            self.held_back = None;
+            return;
+        }
         let apps = self.apps_view.apps().to_vec();
         let own = self.own_exe.clone();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -3214,6 +3239,7 @@ impl eframe::App for JoystickGobloonApp {
                             voice: &mut self.voice_panel,
                             overlay: &mut self.overlay,
                             osc: self.input.osc_status(),
+                            tray_missing: self.tray_missing,
                         },
                     );
                     if let Some(change) = change {

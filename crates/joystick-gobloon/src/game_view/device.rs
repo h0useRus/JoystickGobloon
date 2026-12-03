@@ -282,12 +282,14 @@ impl GameView {
                     &callouts,
                 )
                 .caption(shown.credit.as_deref())
-                // Room for the controls drawn beside the picture, as in the Input viewer.
+                // Room for the controls drawn beside the picture, clear of the cards: they keep
+                // their size when the picture is made smaller.
                 .extent(gob_devices::draw::extent(
                     controls.iter().copied(),
                     size,
-                    size.x * 0.06,
+                    0.0,
                 ))
+                .margin(gob_devices::draw::room(controls.iter().copied(), size))
                 // The same size as in the Input viewer (smaller only when it does not fit).
                 .max_height(size.y * crate::mapping::picture_scale(size))
                 .movable_cards(true)
