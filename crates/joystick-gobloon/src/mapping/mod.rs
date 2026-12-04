@@ -628,6 +628,32 @@ impl Mapper {
         }
     }
 
+    /// Undoes (`back`) or redoes one mapping step; what the page keeps about the controls
+    /// follows the files again.
+    pub fn history(&mut self, back: bool) {
+        let result = if back {
+            self.store.undo()
+        } else {
+            self.store.redo()
+        };
+        self.report(result);
+        // A name being typed was for the control as it was: written later it would undo this.
+        self.name_edit = None;
+        // An input placed again (a split or a hat taken back) no longer waits in the corner.
+        let placed: Vec<Input> = self
+            .pending
+            .iter()
+            .copied()
+            .filter(|i| self.placed(*i).is_some())
+            .collect();
+        self.pending.retain(|i| !placed.contains(i));
+        if let Some(id) = &self.selected
+            && self.plugin().and_then(|p| p.control(id)).is_none()
+        {
+            self.selected = None;
+        }
+    }
+
     /// The mapping's buttons (in the main toolbar, or above the picture in the viewer's own
     /// window): done, undo, redo, copy another device's controls, export.
     pub fn toolbar(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
@@ -650,13 +676,11 @@ impl Mapper {
             "tb-undo",
             "action-undo",
         ) {
-            let result = self.store.undo();
-            self.report(result);
+            self.history(true);
         }
         let redo = self.store.can_redo();
         if tool(ui, redo, icon::ARROW_CLOCKWISE, "tb-redo", "action-redo") {
-            let result = self.store.redo();
-            self.report(result);
+            self.history(false);
         }
         ui.separator();
         let can_copy = self.store.catalog.plugins.len() > 1;

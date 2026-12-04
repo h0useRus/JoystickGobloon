@@ -167,12 +167,7 @@ impl ViewerView {
         if !self.mapper.editing {
             return false;
         }
-        let result = if back {
-            self.mapper.store.undo()
-        } else {
-            self.mapper.store.redo()
-        };
-        self.mapper.report(result);
+        self.mapper.history(back);
         true
     }
 

@@ -243,14 +243,32 @@ impl Store {
             return Ok(());
         };
         let now: Vec<Snapshot> = step.iter().filter_map(|s| Snapshot::take(&s.dir)).collect();
-        if let Err(e) = step.iter().try_for_each(Snapshot::restore) {
-            let from = if back { &mut self.undo } else { &mut self.redo };
-            from.push(step);
-            return Err(e);
+        for (k, s) in step.iter().enumerate() {
+            if let Err(e) = s.restore() {
+                // The plugins already written go back as they were: the step stays whole.
+                for n in now
+                    .iter()
+                    .filter(|n| step[..k].iter().any(|s| s.dir == n.dir))
+                {
+                    let _ = n.restore();
+                }
+                let from = if back { &mut self.undo } else { &mut self.redo };
+                from.push(step);
+                return Err(e);
+            }
         }
         let to = if back { &mut self.redo } else { &mut self.undo };
         to.push(now);
-        step.iter().try_for_each(|s| self.load_plugin(&s.dir))
+        // Every changed plugin is loaded again, even when one of them fails to.
+        let mut result = Ok(());
+        for s in &step {
+            if let Err(e) = self.load_plugin(&s.dir)
+                && result.is_ok()
+            {
+                result = Err(e);
+            }
+        }
+        result
     }
 
     /// Writes plugin `id`'s numbering.
