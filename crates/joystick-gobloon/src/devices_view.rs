@@ -89,6 +89,10 @@ pub struct DevicesView {
     pub leds: std::collections::HashSet<String>,
     /// Experimental features (light-led) are on, filled by the app.
     pub experimental: bool,
+    /// Voice commands are on (Settings), filled by the app: off, the Voice tab is gone.
+    pub voice_on: bool,
+    /// Panels (OSC) are on (Settings), filled by the app: off, the OSC tab is gone.
+    pub osc_on: bool,
     /// Layer shown per (device tab, input).
     layer_sel: HashMap<(String, Key), Layer>,
     /// The modifiers button was clicked: the app opens the modifiers window.
@@ -409,20 +413,26 @@ impl DevicesView {
                     logical: false,
                 });
             }
-            tabs.push(Tab {
-                guid: gob_core::VOICE_GUID,
-                name: &voice_name,
-                live: None,
-                alias: None,
-                logical: false,
-            });
-            tabs.push(Tab {
-                guid: gob_core::OSC_GUID,
-                name: &osc_name,
-                live: None,
-                alias: None,
-                logical: false,
-            });
+            // Voice commands and panels only while switched on (their inputs stay in the
+            // profile and do nothing).
+            if self.voice_on {
+                tabs.push(Tab {
+                    guid: gob_core::VOICE_GUID,
+                    name: &voice_name,
+                    live: None,
+                    alias: None,
+                    logical: false,
+                });
+            }
+            if self.osc_on {
+                tabs.push(Tab {
+                    guid: gob_core::OSC_GUID,
+                    name: &osc_name,
+                    live: None,
+                    alias: None,
+                    logical: false,
+                });
+            }
             tabs.push(Tab {
                 guid: gob_core::EVENTS_GUID,
                 name: &events_name,
@@ -1805,6 +1815,8 @@ impl DevicesView {
                     roots: configs.iter().map(|c| c.root_action.as_str()).collect(),
                     leds: &self.leds,
                     experimental: self.experimental,
+                    voice_on: self.voice_on,
+                    osc_on: self.osc_on,
                     monotonic_curves: self.monotonic_curves,
                     curve_right_click_invert: self.curve_right_click_invert,
                     curve_presets: &self.curve_presets,
@@ -1869,6 +1881,8 @@ impl DevicesView {
                     roots: Vec::new(),
                     leds: &self.leds,
                     experimental: self.experimental,
+                    voice_on: self.voice_on,
+                    osc_on: self.osc_on,
                     monotonic_curves: self.monotonic_curves,
                     curve_right_click_invert: self.curve_right_click_invert,
                     curve_presets: &self.curve_presets,

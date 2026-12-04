@@ -148,6 +148,12 @@ enum Lit {
 }
 
 impl ViewerView {
+    /// The page is not shown: its device pictures leave the graphics memory (they are drawn
+    /// again when it is shown).
+    pub fn release_pictures(&mut self) {
+        self.mapper.forget_pictures();
+    }
+
     /// `detached`: shown in its own window. Returns true when the user switches between
     /// the page and the separate window.
     pub fn show(

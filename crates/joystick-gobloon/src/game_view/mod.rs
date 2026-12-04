@@ -150,6 +150,12 @@ pub struct Context<'a> {
 }
 
 impl GameView {
+    /// The page is not shown: the Controller tab lets go of its device pictures (they load
+    /// again when it is shown).
+    pub fn release_pictures(&mut self) {
+        self.device.release();
+    }
+
     fn send(&mut self, req: Request) {
         if let Some((tx, _)) = &self.worker {
             let _ = tx.send(req);

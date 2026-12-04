@@ -87,6 +87,16 @@ pub fn load_cjk_if_wanted(ctx: &egui::Context) {
     }
 }
 
+/// Lets go of the Chinese and Korean fonts (tens of megabytes) unless `keep` (the program's
+/// language needs them); text that needs them loads them again ([`note_text`]). Call it when
+/// what asked for them is gone (the language list), not every frame.
+pub fn release_cjk(ctx: &egui::Context, keep: bool) {
+    if !keep && CJK_LOADED.swap(false, Ordering::Relaxed) {
+        CJK_WANTED.store(false, Ordering::Relaxed);
+        set_fonts(ctx, false);
+    }
+}
+
 /// Chinese and Korean glyphs from the system's fonts (`platform::cjk_fonts`), after egui's own
 /// fonts.
 fn add_cjk_fallbacks(fonts: &mut egui::FontDefinitions) {
@@ -221,17 +231,18 @@ pub fn eye(ui: &egui::Ui, hidden: bool, active: bool) -> (&'static str, Color32)
 }
 
 /// The rail button of the Game bindings page: a gamepad wired to three contacts, drawn here
-/// because the icon font has nothing like it. Sized and coloured like [`nav_toggle`].
-pub fn game_nav_toggle(ui: &mut egui::Ui, selected: bool, tooltip: &str) -> egui::Response {
-    let response = nav_toggle(ui, selected, " ", tooltip);
-    let color = if selected {
-        accent(ui)
-    } else {
-        ui.style().interact(&response).fg_stroke.color
-    };
+/// because the icon font has nothing like it. Sized and coloured like a [`nav_item`].
+pub fn game_nav_item(
+    ui: &mut egui::Ui,
+    selected: bool,
+    label: &str,
+    expanded: bool,
+) -> egui::Response {
+    let response = nav_item(ui, selected, "", label, expanded);
+    let color = nav_color(ui, &response, selected);
     game_icon(
         ui.painter(),
-        response.rect.center(),
+        nav_icon_center(response.rect),
         LARGE_ICON_SIZE + 4.0,
         color,
     );

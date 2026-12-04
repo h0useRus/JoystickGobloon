@@ -125,7 +125,18 @@ struct Reload {
     initial: Vec<DeviceState>,
     /// Another profile takes over (its start events run), not an edit of the running one.
     fresh: bool,
+    services: Services,
     reply: Sender<Result<(), String>>,
+}
+
+/// The optional parts a running profile may use, as the user set them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Services {
+    /// How voice commands run; `None`: voice-input actions do nothing (and no speech model is
+    /// loaded).
+    pub voice: Option<crate::VoiceConfig>,
+    /// send-osc actions send; off, they do nothing.
+    pub osc: bool,
 }
 
 /// How long the actions of the stop and mode leave events may take before the profile's
@@ -170,12 +181,16 @@ struct SystemOutput {
     media: crate::media::Media,
     lighting: crate::lighting::Lighting,
     load_profile: Option<String>,
-    /// Started for the first profile with voice-input actions; kept across reloads.
+    /// Started for the first profile with voice-input actions; kept across reloads of profiles
+    /// that have them, stopped (its speech model freed) by one without or when voice commands
+    /// are switched off.
     voice: Option<gob_voice::VoiceService>,
     voice_config: Option<gob_voice::VoiceConfig>,
     voice_events: std::sync::mpsc::Sender<gob_voice::VoiceEvent>,
     /// Sends the send-osc actions' messages; started by the first one.
     osc: Option<gob_osc::Sender>,
+    /// send-osc actions send ([`Services::osc`]).
+    osc_on: bool,
 }
 
 /// The joystick input a write changes.
@@ -208,7 +223,7 @@ fn pad_key(write: gob_virtual::PadWrite) -> Option<GamepadControl> {
 impl SystemOutput {
     fn new(
         lighting: crate::lighting::Lighting,
-        voice_config: Option<gob_voice::VoiceConfig>,
+        services: Services,
         voice_events: std::sync::mpsc::Sender<gob_voice::VoiceEvent>,
     ) -> Self {
         Self {
@@ -226,9 +241,24 @@ impl SystemOutput {
             lighting,
             load_profile: None,
             voice: None,
-            voice_config,
+            voice_config: services.voice,
             voice_events,
             osc: None,
+            osc_on: services.osc,
+        }
+    }
+
+    /// Takes the user's services for the next profile: voice commands off stop the voice
+    /// service (its speech model is freed), another voice setup is used when one starts next;
+    /// panels off stop sending.
+    fn set_services(&mut self, services: Services) {
+        if services.voice.is_none() {
+            self.voice = None;
+        }
+        self.voice_config = services.voice;
+        self.osc_on = services.osc;
+        if !self.osc_on {
+            self.osc = None;
         }
     }
 
@@ -432,6 +462,9 @@ impl Output for SystemOutput {
     }
 
     fn send_osc(&mut self, host: &str, port: u16, message: &gob_osc::Message) {
+        if !self.osc_on {
+            return;
+        }
         self.osc
             .get_or_insert_with(gob_osc::Sender::new)
             .send(host, port, message);
@@ -507,15 +540,15 @@ impl Runner {
     /// Takes the vJoy devices the profile needs and starts processing `events`.
     /// `initial` is the current device state, used to send axis positions right away.
     /// `led_defaults` are set on the devices whose LEDs the profile changed when it stops;
-    /// `None`: LED control is off and light-led actions do nothing. `voice` is how voice
-    /// commands run; `None`: voice-input actions do nothing.
+    /// `None`: LED control is off and light-led actions do nothing. `services` = voice
+    /// commands and panels as the user set them.
     pub fn start(
         profile: &Profile,
         aliases: &HashMap<String, String>,
         events: Receiver<Timed>,
         initial: &[DeviceState],
         led_defaults: Option<&[crate::Light]>,
-        voice: Option<crate::VoiceConfig>,
+        services: Services,
         on_change: impl Fn() + Send + 'static,
     ) -> Result<Self, String> {
         // A profile that just stopped may still hold the devices for its stop actions.
@@ -531,7 +564,7 @@ impl Runner {
                 .collect(),
             led_defaults.map(<[crate::Light]>::to_vec),
         );
-        let mut out = SystemOutput::new(lighting, voice, voice_events);
+        let mut out = SystemOutput::new(lighting, services, voice_events);
         let outputs = out.tap.clone();
         acquire(&engine, &mut out, virtual_devices.as_ref())?;
         feed_initial(&mut engine, &mut out, initial);
@@ -587,14 +620,17 @@ impl Runner {
     /// Replaces the running profile with `profile`, keeping the virtual devices: a game
     /// using them does not see them go. Devices the new profile needs are acquired, the
     /// others stay held until the runner stops. On an error the old profile keeps running.
+    /// `services` as for [`Self::start`] (they may have changed since).
     pub fn reload(
         &self,
         profile: &Profile,
         aliases: &HashMap<String, String>,
         initial: &[DeviceState],
         fresh: bool,
+        services: Services,
     ) -> Result<(), String> {
-        self.reloader().reload(profile, aliases, initial, fresh)
+        self.reloader()
+            .reload(profile, aliases, initial, fresh, services)
     }
 
     /// A handle that reloads this runner from another thread, without holding the runner.
@@ -656,12 +692,14 @@ impl Reloader {
         aliases: &HashMap<String, String>,
         initial: &[DeviceState],
         fresh: bool,
+        services: Services,
     ) -> Result<(), String> {
         let (reply, answer) = std::sync::mpsc::channel();
         let request = Reload {
             engine: Engine::new(profile, aliases),
             initial: initial.to_vec(),
             fresh,
+            services,
             reply,
         };
         self.0
@@ -760,9 +798,11 @@ fn feed_initial(engine: &mut Engine, out: &mut SystemOutput, initial: &[DeviceSt
 
 /// Gives the voice service `engine`'s phrases and microphones, starting it for the first
 /// profile with voice-input actions. Only for the engine that runs from now on: the service
-/// listens for one profile.
+/// listens for one profile. A profile without them stops it, so its speech model is freed.
 fn set_up_voice(engine: &Engine, out: &mut SystemOutput) {
-    if engine.uses_voice() {
+    if !engine.uses_voice() {
+        out.voice = None;
+    } else {
         let phrases = engine.voice_phrases().to_vec();
         match (&out.voice, &out.voice_config) {
             (Some(voice), _) => voice.set_phrases(phrases),
@@ -773,7 +813,9 @@ fn set_up_voice(engine: &Engine, out: &mut SystemOutput) {
                     out.voice_events.clone(),
                 ))
             }
-            (None, None) => log::warn!("voice-input actions ignored: no speech model"),
+            (None, None) => {
+                log::info!("voice-input actions ignored: voice commands off or no speech model")
+            }
         }
     }
     // Microphones kept open follow the profile's voice-input actions (none: all close).
@@ -894,7 +936,14 @@ fn run(mut engine: Engine, mut out: SystemOutput, shared: &Threads, on_change: &
                 engine.release_all(&mut out);
                 feed_initial(&mut r.engine, &mut out, &r.initial);
                 engine = r.engine;
+                let had_voice = out.voice.is_some();
+                out.set_services(r.services);
                 set_up_voice(&engine, &mut out);
+                // The voice service stopped or a new one started: what the old one reported
+                // (ready, listening) no longer holds.
+                if !(had_voice && out.voice.is_some()) {
+                    service = ServiceState::default();
+                }
                 voice_status = initial_voice_status(&engine, &out).map(|v| service.apply(v));
                 engine.activate(&mut out);
                 if r.fresh {

@@ -28,7 +28,7 @@ fn output() -> (SystemOutput, Arc<Mutex<Vec<Vec<Write>>>>) {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let mut out = SystemOutput::new(
         crate::lighting::Lighting::new(HashMap::new(), None),
-        None,
+        Services::default(),
         std::sync::mpsc::channel().0,
     );
     out.devices.insert(1, Box::new(Calls(calls.clone())));
@@ -263,4 +263,31 @@ fn latency_window() {
         None,
         "a window without events"
     );
+}
+
+#[test]
+fn panels_off_send_nothing_and_voice_off_forgets_its_setup() {
+    let (mut out, _) = output();
+    let message = gob_osc::Message::new("/x", Vec::new());
+    out.send_osc("127.0.0.1", 9, &message);
+    assert!(out.osc.is_none(), "panels off: no sender made");
+    let voice = gob_voice::VoiceConfig {
+        engine: gob_voice::Engine::Vosk,
+        library_dirs: Vec::new(),
+        model: "model".into(),
+        language: "en".into(),
+        gain: 1.0,
+        min_confidence: 0.5,
+        keep_open: true,
+    };
+    out.set_services(Services {
+        voice: Some(voice),
+        osc: true,
+    });
+    out.send_osc("127.0.0.1", 9, &message);
+    assert!(out.osc.is_some(), "panels on: sends");
+    assert!(out.voice_config.is_some());
+    out.set_services(Services::default());
+    assert!(out.osc.is_none(), "panels off: the sender goes");
+    assert!(out.voice_config.is_none() && out.voice.is_none());
 }

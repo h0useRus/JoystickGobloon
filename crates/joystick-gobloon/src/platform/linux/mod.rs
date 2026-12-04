@@ -213,6 +213,15 @@ impl super::Desktop for Desktop {
         window::shown(w)
     }
 
+    /// Freed heap goes back to the system (glibc keeps it for later otherwise).
+    fn trim_memory() {
+        #[cfg(target_env = "gnu")]
+        // SAFETY: takes no pointers; glibc locks its arenas itself.
+        unsafe {
+            libc::malloc_trim(0);
+        }
+    }
+
     /// The desktop's setting: KDE's `kdeglobals`, else GNOME's (GTK's) through gsettings,
     /// else 400 ms, the default of both.
     fn double_click_time() -> Duration {

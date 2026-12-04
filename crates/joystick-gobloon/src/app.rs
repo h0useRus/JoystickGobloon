@@ -157,6 +157,13 @@ pub struct JoystickGobloonApp {
     tray: Option<crate::tray::Tray>,
     /// The system cannot show a tray icon (a library missing): Settings says so.
     tray_missing: bool,
+    /// Voice commands and panels last handed to the activation ([`Self::set_services`]).
+    services: gob_engine::Services,
+    /// The page shown, whether the window was in the tray and whether the Game and Input viewer
+    /// pages had their own windows, last frame ([`Self::release_unseen`]).
+    shown: (Page, bool, bool, bool),
+    /// When the memory left unused in the tray goes back to the system.
+    trim_at: Option<std::time::Instant>,
     /// The window was shown from outside winit (tray, second start): sync it next frame.
     restored: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Started at logon with a tray icon: frames left in which the window is hidden again
@@ -397,6 +404,9 @@ impl JoystickGobloonApp {
             update: None,
             tray: None,
             tray_missing: crate::platform::tray_supported().is_err(),
+            services: Default::default(),
+            shown: (Page::Devices, false, false, false),
+            trim_at: None,
             restored: Default::default(),
             hide_frames: 0,
             main_window,
@@ -406,8 +416,7 @@ impl JoystickGobloonApp {
         };
         app.update_tray(&cc.egui_ctx);
         app.activation.set_led_defaults(app.settings.led_defaults());
-        app.activation
-            .set_voice(crate::voice::config(&app.settings));
+        app.set_services();
         app.calibrations = app.settings.calibrations();
         for ((device, slot), c) in &app.calibrations {
             app.input.set_calibration(device, *slot, Some(*c));
@@ -536,6 +545,78 @@ impl JoystickGobloonApp {
             app.status = status;
         }
         app
+    }
+
+    /// Hands voice commands and panels as set to the activation. Switched on or off while a
+    /// profile runs: it reloads, so voice-input and send-osc actions follow at once and the
+    /// speech model is freed; other changes wait for the next start (a reload releases what
+    /// the profile holds down).
+    fn set_services(&mut self) {
+        let services = gob_engine::Services {
+            voice: crate::voice::config(&self.settings),
+            osc: self.settings.osc_on,
+        };
+        let switched = (services.voice.is_some(), services.osc)
+            != (self.services.voice.is_some(), self.services.osc);
+        self.services = services.clone();
+        self.activation.set_services(services);
+        if switched && self.activation.is_active() {
+            self.activation.reload(Job::Edit, false);
+        }
+    }
+
+    /// Another page came up, or the window went to the tray: what the pages out of sight
+    /// loaded lets go of its memory, and loads again when they are shown. Only on the change,
+    /// so text that needs a released font loads it once and keeps it. A while after going to
+    /// the tray, the memory left unused goes back to the system.
+    fn release_unseen(&mut self, ctx: &egui::Context) {
+        /// Long enough for the frames that free the released textures and fonts.
+        const TRIM_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+        let in_tray = self.main_window.is_some_and(crate::platform::in_tray);
+        let now = std::time::Instant::now();
+        if let Some(at) = self.trim_at {
+            if !in_tray {
+                self.trim_at = None;
+            } else if now >= at {
+                self.trim_at = None;
+                crate::platform::trim_memory();
+            } else {
+                ctx.request_repaint_after(at - now);
+            }
+        }
+        // A detached page's window closing counts too: that page is then out of sight.
+        let shown = (self.page, in_tray, self.game_window, self.viewer_window);
+        if shown == self.shown {
+            return;
+        }
+        if in_tray && !self.shown.1 {
+            self.trim_at = Some(now + TRIM_AFTER);
+            ctx.request_repaint_after(TRIM_AFTER);
+        }
+        self.shown = shown;
+        let away = |page: Page, own_window: bool| in_tray || (self.page != page && !own_window);
+        // The language list of Settings asked for the Chinese and Korean fonts. Kept while the
+        // language, the profile or a device name needs them: those are noted only when they
+        // load, so their text would lose its glyphs.
+        if away(Page::Settings, false) {
+            let keep = style::has_cjk(&self.i18n.tr("language-name"))
+                || self.profile.as_ref().is_some_and(|p| {
+                    style::has_cjk(&p.file_name())
+                        || style::has_cjk(&gob_gremlin::to_string(&p.profile))
+                })
+                || self
+                    .input
+                    .devices()
+                    .iter()
+                    .any(|d| style::has_cjk(&d.info.name));
+            style::release_cjk(ctx, keep);
+        }
+        if away(Page::Game, self.game_window) {
+            self.game_view.release_pictures();
+        }
+        if away(Page::Viewer, self.viewer_window) {
+            self.viewer_view.release_pictures();
+        }
     }
 
     /// Creates or drops the tray icon to match the settings.
@@ -2063,37 +2144,104 @@ impl JoystickGobloonApp {
         }
     }
 
+    /// The rail's pages: page, icon (empty: drawn, the Game page), short label, tooltip.
+    const NAV_PAGES: [(Page, &'static str, &'static str, &'static str); 8] = [
+        (
+            Page::Devices,
+            icon::JOYSTICK,
+            "nav-label-devices",
+            "nav-devices",
+        ),
+        (Page::Apps, icon::APP_WINDOW, "nav-label-apps", "nav-apps"),
+        (
+            Page::VJoy,
+            icon::GAME_CONTROLLER,
+            "nav-label-vjoy",
+            "nav-vjoy",
+        ),
+        (
+            Page::Viewer,
+            icon::CHART_LINE,
+            "nav-label-viewer",
+            "nav-viewer",
+        ),
+        (
+            Page::Calibration,
+            icon::CROSSHAIR_SIMPLE,
+            "nav-label-calibration",
+            "nav-calibration",
+        ),
+        (
+            Page::Scripts,
+            icon::CODE,
+            "nav-label-scripts",
+            "nav-scripts",
+        ),
+        (Page::Game, "", "nav-label-game", "nav-game"),
+        (
+            Page::Settings,
+            icon::GEAR_SIX,
+            "nav-label-settings",
+            "nav-settings",
+        ),
+    ];
+
+    /// The rail's width: its icons, and with labels on the widest label beside them.
+    fn nav_width(&self, ui: &egui::Ui) -> f32 {
+        let inner = if self.settings.nav_labels {
+            let labels: Vec<String> = Self::NAV_PAGES
+                .iter()
+                .map(|(_, _, label, _)| self.i18n.tr(label))
+                .collect();
+            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+            style::nav_width(ui, &labels)
+        } else {
+            style::NAV_ICON_COLUMN
+        };
+        // The panel's margins, 8 on each side.
+        inner + 16.0
+    }
+
     fn nav_rail(&mut self, ui: &mut egui::Ui) {
-        ui.vertical_centered(|ui| {
-            // The logo is in the window title bar; the rail starts with the pages.
+        let open = self.settings.nav_labels;
+        let item = |this: &mut Self,
+                    ui: &mut egui::Ui,
+                    (page, glyph, label, tip): (Page, &str, &str, &str)| {
+            // Collapsed, the tooltip says more than the one-word label.
+            let label = this.i18n.tr(if open { label } else { tip });
+            let selected = this.page == page;
+            let response = if glyph.is_empty() {
+                // The Game page has its own drawn icon: the icon font has none like it.
+                style::game_nav_item(ui, selected, &label, open)
+            } else {
+                style::nav_item(ui, selected, glyph, &label, open)
+            };
+            let more = this.i18n.tr(tip);
+            let response = if open && more != label {
+                response.on_hover_text(more)
+            } else {
+                response
+            };
+            if response.clicked() {
+                this.page = page;
+            }
+        };
+        let (top, settings) = Self::NAV_PAGES.split_at(Self::NAV_PAGES.len() - 1);
+        // The logo is in the window title bar; the rail starts with the pages.
+        ui.add_space(8.0);
+        for &entry in top {
+            item(self, ui, entry);
+        }
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.add_space(8.0);
-            for (page, glyph, key) in [
-                (Page::Devices, icon::JOYSTICK, "nav-devices"),
-                (Page::Apps, icon::APP_WINDOW, "nav-apps"),
-                (Page::VJoy, icon::GAME_CONTROLLER, "nav-vjoy"),
-                (Page::Viewer, icon::CHART_LINE, "nav-viewer"),
-                (Page::Calibration, icon::CROSSHAIR_SIMPLE, "nav-calibration"),
-                (Page::Scripts, icon::CODE, "nav-scripts"),
-            ] {
-                if style::nav_toggle(ui, self.page == page, glyph, &self.i18n.tr(key)).clicked() {
-                    self.page = page;
-                }
+            let tip = self
+                .i18n
+                .tr(if open { "nav-collapse" } else { "nav-expand" });
+            if style::nav_expander(ui, open, &tip).clicked() {
+                self.settings.nav_labels = !open;
+                self.settings.save();
             }
-            // The Game page has its own drawn icon: the icon font has none like it.
-            if style::game_nav_toggle(ui, self.page == Page::Game, &self.i18n.tr("nav-game"))
-                .clicked()
-            {
-                self.page = Page::Game;
-            }
-        });
-        ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
-            ui.add_space(8.0);
-            let selected = self.page == Page::Settings;
-            if style::nav_toggle(ui, selected, icon::GEAR_SIX, &self.i18n.tr("nav-settings"))
-                .clicked()
-            {
-                self.page = Page::Settings;
-            }
+            item(self, ui, settings[0]);
         });
     }
 
@@ -2436,6 +2584,8 @@ impl JoystickGobloonApp {
             .map(|d| d.info.guid.clone())
             .collect();
         self.devices_view.experimental = self.settings.experimental;
+        self.devices_view.voice_on = self.settings.voice_on;
+        self.devices_view.osc_on = self.settings.osc_on;
         self.devices_view.monotonic_curves = self.settings.monotonic_curves;
         self.devices_view.curve_right_click_invert = self.settings.curve_right_click_invert;
         if self.devices_view.curve_presets != self.settings.curve_presets {
@@ -2613,8 +2763,7 @@ impl JoystickGobloonApp {
                 self.settings.language = self.i18n.language().to_string();
                 self.status = self.i18n.tr("status-ready");
                 // Voice commands use the speech model of the language.
-                self.activation
-                    .set_voice(crate::voice::config(&self.settings));
+                self.set_services();
             }
             Change::PreviewLeds { device, leds } => {
                 let leds = leds
@@ -2627,10 +2776,7 @@ impl JoystickGobloonApp {
                 self.activation
                     .set_led_defaults(self.settings.led_defaults());
             }
-            Change::Voice => {
-                self.activation
-                    .set_voice(crate::voice::config(&self.settings));
-            }
+            Change::Voice | Change::Panels => self.set_services(),
             Change::Overlay => {}
         }
         self.settings.save();
@@ -2661,6 +2807,7 @@ impl eframe::App for JoystickGobloonApp {
             self.settings.update_channel == crate::settings::UpdateChannel::Alpha,
         );
         self.sync_activation();
+        self.release_unseen(ctx);
         // Placing the overlay ends when its tab is not shown: another page, or the window
         // hidden or minimized (otherwise it would stay on screen catching clicks).
         let minimized = ctx.input(|i| i.viewport().minimized).unwrap_or(false);
@@ -2959,9 +3106,10 @@ impl eframe::App for JoystickGobloonApp {
         if self.main_window.is_some_and(crate::platform::in_tray) {
             return;
         }
+        let nav_width = self.nav_width(root);
         egui::Panel::left("nav")
             .resizable(false)
-            .exact_size(60.0)
+            .exact_size(nav_width)
             .show(root, |ui| self.nav_rail(ui));
         let margin = egui::Margin {
             left: 16,
@@ -3019,7 +3167,7 @@ impl eframe::App for JoystickGobloonApp {
                     );
                     ui.label(RichText::new(format!("{}  {mode}", icon::STACK)).size(12.0))
                         .on_hover_text(self.i18n.tr("label-mode"));
-                    if let Some(voice) = &status.voice {
+                    if let Some(voice) = status.voice.as_ref().filter(|_| self.settings.voice_on) {
                         ui.separator();
                         crate::voice_view::status_icon(ui, &self.i18n, voice);
                     }

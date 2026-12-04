@@ -21,6 +21,14 @@ pub(super) struct DeviceTab {
     view: String,
 }
 
+impl DeviceTab {
+    /// Lets go of the device plugins and their pictures (tens of megabytes); they load again
+    /// when the tab is shown.
+    pub(super) fn release(&mut self) {
+        self.pictures = None;
+    }
+}
+
 /// The press of the profile's input a control part stands for.
 fn pressed_of(device: &DeviceState, input: Input) -> Pressed {
     let (kind, id, hat) = match input {
