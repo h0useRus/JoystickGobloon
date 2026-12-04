@@ -1081,7 +1081,6 @@ tb-stop = Arrêter
 tb-add = Ajouter
 tb-refresh = Actualiser
 tb-inverse = Inverser
-tb-stick = Stick
 tb-gamepad = Manette
 tb-remove = Retirer
 tb-done = Terminé

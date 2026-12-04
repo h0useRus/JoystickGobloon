@@ -1081,7 +1081,6 @@ tb-stop = Stopp
 tb-add = Hinzufügen
 tb-refresh = Aktualisieren
 tb-inverse = Umkehren
-tb-stick = Stick
 tb-gamepad = Gamepad
 tb-remove = Entfernen
 tb-done = Fertig

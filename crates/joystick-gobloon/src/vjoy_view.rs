@@ -451,7 +451,7 @@ impl VJoyView {
         } else {
             i18n.tr("vjoy-add")
         };
-        let label = i18n.tr("tb-stick");
+        let label = i18n.tr("tb-add");
         let r = style::ToolbarItem::new(icon::JOYSTICK, &label, &tip)
             .badge(icon::PLUS)
             .enabled(can)

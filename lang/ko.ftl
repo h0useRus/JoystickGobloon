@@ -1069,7 +1069,6 @@ tb-stop = 중지
 tb-add = 추가
 tb-refresh = 새로고침
 tb-inverse = 반전
-tb-stick = 스틱
 tb-gamepad = 게임패드
 tb-remove = 제거
 tb-done = 완료

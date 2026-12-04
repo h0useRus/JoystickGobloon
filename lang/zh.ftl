@@ -1069,7 +1069,6 @@ tb-stop = 停止
 tb-add = 添加
 tb-refresh = 刷新
 tb-inverse = 反转
-tb-stick = 摇杆
 tb-gamepad = 手柄
 tb-remove = 移除
 tb-done = 完成
