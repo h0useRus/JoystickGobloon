@@ -100,6 +100,8 @@ impl super::Desktop for Desktop {
         true
     }
 
+    fn trim_memory() {}
+
     fn double_click_time() -> Duration {
         Duration::from_millis(500)
     }

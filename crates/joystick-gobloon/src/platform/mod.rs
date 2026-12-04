@@ -90,6 +90,9 @@ pub(crate) trait Desktop {
     fn in_tray(window: Self::Window) -> bool;
     /// On screen: visible, not minimized, not in the tray.
     fn window_shown(window: Self::Window) -> bool;
+    /// Gives memory the program holds but does not use back to the system (called a while
+    /// after the window went to the tray); what is touched again comes back by itself.
+    fn trim_memory();
     /// The user's double-click time (a tray click waits for it).
     fn double_click_time() -> Duration;
     /// Size of a tray icon in pixels at the current display scaling.
@@ -339,6 +342,10 @@ pub(crate) fn in_tray(window: Window) -> bool {
 
 pub(crate) fn window_shown(window: Window) -> bool {
     Current::window_shown(window)
+}
+
+pub(crate) fn trim_memory() {
+    Current::trim_memory();
 }
 
 pub(crate) fn double_click_time() -> Duration {

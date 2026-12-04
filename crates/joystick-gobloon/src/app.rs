@@ -162,6 +162,8 @@ pub struct JoystickGobloonApp {
     /// The page shown and whether the window was in the tray, last frame
     /// ([`Self::release_unseen`]).
     shown: (Page, bool),
+    /// When the memory left unused in the tray goes back to the system.
+    trim_at: Option<std::time::Instant>,
     /// The window was shown from outside winit (tray, second start): sync it next frame.
     restored: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Started at logon with a tray icon: frames left in which the window is hidden again
@@ -404,6 +406,7 @@ impl JoystickGobloonApp {
             tray_missing: crate::platform::tray_supported().is_err(),
             services: Default::default(),
             shown: (Page::Devices, false),
+            trim_at: None,
             restored: Default::default(),
             hide_frames: 0,
             main_window,
@@ -564,12 +567,30 @@ impl JoystickGobloonApp {
 
     /// Another page came up, or the window went to the tray: what the pages out of sight
     /// loaded lets go of its memory, and loads again when they are shown. Only on the change,
-    /// so text that needs a released font loads it once and keeps it.
+    /// so text that needs a released font loads it once and keeps it. A while after going to
+    /// the tray, the memory left unused goes back to the system.
     fn release_unseen(&mut self, ctx: &egui::Context) {
+        /// Long enough for the frames that free the released textures and fonts.
+        const TRIM_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
         let in_tray = self.main_window.is_some_and(crate::platform::in_tray);
+        let now = std::time::Instant::now();
+        if let Some(at) = self.trim_at {
+            if !in_tray {
+                self.trim_at = None;
+            } else if now >= at {
+                self.trim_at = None;
+                crate::platform::trim_memory();
+            } else {
+                ctx.request_repaint_after(at - now);
+            }
+        }
         let shown = (self.page, in_tray);
         if shown == self.shown {
             return;
+        }
+        if in_tray && !self.shown.1 {
+            self.trim_at = Some(now + TRIM_AFTER);
+            ctx.request_repaint_after(TRIM_AFTER);
         }
         self.shown = shown;
         let away = |page: Page, own_window: bool| in_tray || (self.page != page && !own_window);

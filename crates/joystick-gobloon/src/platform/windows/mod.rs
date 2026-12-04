@@ -130,6 +130,16 @@ impl super::Desktop for Desktop {
         window::visible(w) && !window::in_tray(w)
     }
 
+    /// Empties the working set: Task Manager's memory column drops to what the tray frames
+    /// touch; the rest comes back from the page file when it is used again.
+    fn trim_memory() {
+        use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+        // SAFETY: the current process's pseudo handle; (-1, -1) asks to empty the working set.
+        unsafe {
+            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        }
+    }
+
     fn double_click_time() -> Duration {
         window::double_click_time()
     }
