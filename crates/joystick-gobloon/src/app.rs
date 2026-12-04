@@ -2347,91 +2347,117 @@ impl JoystickGobloonApp {
         }
     }
 
-    /// Main toolbar: always shown, above every page.
+    /// Main toolbar: always shown, above every page. On the left the actions of the page shown,
+    /// on the right what every page has: device hiding and activating the profile.
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         let loaded = self.profile.is_some();
         let row = Vec2::new(ui.available_width(), 44.0);
         ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
-            if style::toolbar_button(ui, true, icon::MAGIC_WAND, &self.i18n.tr("wizard-open"))
-                .clicked()
-            {
-                self.request(Pending::Wizard, ui.ctx());
+            match self.page {
+                Page::Devices => self.profile_tools(ui),
+                Page::Apps => self.apps_view.toolbar(ui, &self.i18n, &self.settings),
+                Page::VJoy => {
+                    let locked = self.activation.is_active();
+                    self.vjoy_view.toolbar(ui, &self.i18n, locked);
+                }
+                // In its own window the viewer keeps its buttons there.
+                Page::Viewer if !self.viewer_window => self.viewer_view.toolbar(ui, &self.i18n),
+                Page::Scripts => {
+                    if let Some(p) = &self.profile {
+                        let mut ops = Vec::new();
+                        self.scripts_view
+                            .toolbar(ui, &self.i18n, &p.profile, &mut ops);
+                        self.apply_ops(ops);
+                    }
+                }
+                // Calibration has nothing to add or remove; the Game page and the viewer keep
+                // their buttons with them, as both can move into their own window.
+                Page::Viewer | Page::Calibration | Page::Game | Page::Settings => {}
             }
-            if style::toolbar_button(ui, true, icon::FILE_PLUS, &self.i18n.tr("action-new"))
-                .clicked()
-            {
-                self.request(Pending::New, ui.ctx());
-            }
-            if style::toolbar_button(ui, true, icon::FOLDER_OPEN, &self.i18n.tr("action-open"))
-                .clicked()
-            {
-                self.request(Pending::Open, ui.ctx());
-            }
-            let dirty = self.profile.as_ref().is_some_and(|p| p.dirty);
-            let save = if dirty {
-                icon::FLOPPY_DISK_BACK
-            } else {
-                icon::FLOPPY_DISK
-            };
-            if style::toolbar_button(ui, loaded, save, &self.i18n.tr("action-save")).clicked() {
-                self.save();
-            }
-            if style::toolbar_button(
-                ui,
-                loaded,
-                icon::FILE_ARROW_DOWN,
-                &self.i18n.tr("action-save-as"),
-            )
-            .clicked()
-            {
-                self.save_as();
-            }
-            ui.separator();
-            let (can_undo, can_redo) = self
-                .profile
-                .as_ref()
-                .map_or((false, false), |p| (p.can_undo(), p.can_redo()));
-            if style::toolbar_button(
-                ui,
-                can_undo,
-                icon::ARROW_COUNTER_CLOCKWISE,
-                &self.i18n.tr("action-undo"),
-            )
-            .clicked()
-            {
-                self.history(true);
-            }
-            if style::toolbar_button(
-                ui,
-                can_redo,
-                icon::ARROW_CLOCKWISE,
-                &self.i18n.tr("action-redo"),
-            )
-            .clicked()
-            {
-                self.history(false);
-            }
-            ui.separator();
-            // Device hiding configuration (its own window); on/off is in the status bar.
-            let open = self.hidhide_window;
-            let tip = self.i18n.tr("nav-hidhide");
-            if style::toolbar_toggle(ui, open, icon::EYE_SLASH, &tip).clicked() {
-                self.hidhide_window = !open;
-            }
-            ui.separator();
-            let active = self.activation.is_active();
-            let (glyph, tip) = if active {
-                (icon::STOP, "action-deactivate")
-            } else {
-                (icon::PLAY, "action-activate")
-            };
-            let toggle = ui.add_enabled_ui(loaded, |ui| {
-                style::toolbar_toggle(ui, active, glyph, &self.i18n.tr(tip))
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let active = self.activation.is_active();
+                let (glyph, tip) = if active {
+                    (icon::STOP, "action-deactivate")
+                } else {
+                    (icon::PLAY, "action-activate")
+                };
+                let toggle = ui.add_enabled_ui(loaded, |ui| {
+                    style::toolbar_toggle(ui, active, glyph, &self.i18n.tr(tip))
+                });
+                if toggle.inner.clicked() {
+                    self.toggle_runner(ui.ctx());
+                }
+                ui.separator();
+                // Device hiding configuration (its own window); on/off is in the status bar.
+                let open = self.hidhide_window;
+                let tip = self.i18n.tr("nav-hidhide");
+                if style::toolbar_toggle(ui, open, icon::EYE_SLASH, &tip).clicked() {
+                    self.hidhide_window = !open;
+                }
             });
-            if toggle.inner.clicked() {
-                self.toggle_runner(ui.ctx());
-            }
         });
+    }
+
+    /// The Profile page's toolbar buttons: the new profile wizard, new, open, save, save as,
+    /// undo and redo.
+    fn profile_tools(&mut self, ui: &mut egui::Ui) {
+        let loaded = self.profile.is_some();
+        if style::toolbar_button(ui, true, icon::MAGIC_WAND, &self.i18n.tr("wizard-open")).clicked()
+        {
+            self.request(Pending::Wizard, ui.ctx());
+        }
+        if style::toolbar_button(ui, true, icon::FILE_PLUS, &self.i18n.tr("action-new")).clicked() {
+            self.request(Pending::New, ui.ctx());
+        }
+        if style::toolbar_button(ui, true, icon::FOLDER_OPEN, &self.i18n.tr("action-open"))
+            .clicked()
+        {
+            self.request(Pending::Open, ui.ctx());
+        }
+        let dirty = self.profile.as_ref().is_some_and(|p| p.dirty);
+        let save = if dirty {
+            icon::FLOPPY_DISK_BACK
+        } else {
+            icon::FLOPPY_DISK
+        };
+        if style::toolbar_button(ui, loaded, save, &self.i18n.tr("action-save")).clicked() {
+            self.save();
+        }
+        if style::toolbar_button(
+            ui,
+            loaded,
+            icon::FILE_ARROW_DOWN,
+            &self.i18n.tr("action-save-as"),
+        )
+        .clicked()
+        {
+            self.save_as();
+        }
+        ui.separator();
+        let (can_undo, can_redo) = self
+            .profile
+            .as_ref()
+            .map_or((false, false), |p| (p.can_undo(), p.can_redo()));
+        if style::toolbar_button(
+            ui,
+            can_undo,
+            icon::ARROW_COUNTER_CLOCKWISE,
+            &self.i18n.tr("action-undo"),
+        )
+        .clicked()
+        {
+            self.history(true);
+        }
+        if style::toolbar_button(
+            ui,
+            can_redo,
+            icon::ARROW_CLOCKWISE,
+            &self.i18n.tr("action-redo"),
+        )
+        .clicked()
+        {
+            self.history(false);
+        }
     }
 
     /// Keeps the main window's size and maximized state in the settings for the next start;
@@ -3043,9 +3069,15 @@ impl eframe::App for JoystickGobloonApp {
             );
             let redo_y = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Y);
             // Check the longer shortcut first: Ctrl+Shift+Z also matches Ctrl+Z.
+            // On the viewer while a picture is mapped, they undo the mapping.
+            let mapping = |this: &mut Self, back: bool| {
+                this.page == Page::Viewer && !this.viewer_window && this.viewer_view.history(back)
+            };
             if ctx.input_mut(|i| i.consume_shortcut(&redo) || i.consume_shortcut(&redo_y)) {
-                self.history(false);
-            } else if ctx.input_mut(|i| i.consume_shortcut(&undo)) {
+                if !mapping(self, false) {
+                    self.history(false);
+                }
+            } else if ctx.input_mut(|i| i.consume_shortcut(&undo)) && !mapping(self, true) {
                 self.history(true);
             }
         }

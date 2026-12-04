@@ -23,7 +23,46 @@ pub struct Store {
     checked: Option<Instant>,
     /// Downloads finished when the plugins were last loaded ([`super::download::downloaded`]).
     downloads: u64,
+    /// Plugins as they were before each change, newest last ([`Self::undo`]).
+    undo: Vec<Snapshot>,
+    /// Changes undone, newest last ([`Self::redo`]).
+    redo: Vec<Snapshot>,
+    /// The current step has its snapshot already: later writes belong to the same step.
+    step_taken: bool,
 }
+
+/// A plugin's two editable files as they were at one moment.
+struct Snapshot {
+    dir: PathBuf,
+    manifest: String,
+    /// `None`: the plugin had no inputs file.
+    inputs: Option<String>,
+}
+
+impl Snapshot {
+    fn take(dir: &Path) -> Option<Self> {
+        Some(Self {
+            dir: dir.to_path_buf(),
+            manifest: std::fs::read_to_string(dir.join(MANIFEST)).ok()?,
+            inputs: std::fs::read_to_string(dir.join(INPUTS)).ok(),
+        })
+    }
+
+    fn restore(&self) -> Result<(), String> {
+        write_text(&self.dir.join(MANIFEST), &self.manifest)?;
+        let inputs = self.dir.join(INPUTS);
+        match &self.inputs {
+            Some(text) => write_text(&inputs, text),
+            None if inputs.exists() => {
+                std::fs::remove_file(&inputs).map_err(|e| format!("{}: {e}", inputs.display()))
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+/// How many steps undo keeps.
+const UNDO_STEPS: usize = 100;
 
 /// How often the plugin files are checked for changes.
 const CHECK_EVERY: Duration = Duration::from_secs(2);
@@ -43,6 +82,9 @@ impl Store {
             stamps: Vec::new(),
             checked: None,
             downloads: 0,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            step_taken: false,
         };
         store.reload();
         store
@@ -132,9 +174,71 @@ impl Store {
         Ok(())
     }
 
+    /// A new step starts: the next change can be undone on its own (the changes one user
+    /// action makes in one frame undo together).
+    pub fn begin_step(&mut self) {
+        self.step_taken = false;
+    }
+
+    /// Before a change to the plugin in `dir`: keeps how it was, once per step.
+    fn remember(&mut self, dir: &Path) {
+        if self.step_taken {
+            return;
+        }
+        if let Some(snapshot) = Snapshot::take(dir) {
+            self.undo.push(snapshot);
+            if self.undo.len() > UNDO_STEPS {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+            self.step_taken = true;
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Takes the last change back.
+    pub fn undo(&mut self) -> Result<(), String> {
+        self.step(true)
+    }
+
+    /// Makes the last undone change again.
+    pub fn redo(&mut self) -> Result<(), String> {
+        self.step(false)
+    }
+
+    /// Forgets every step (mapping is done).
+    pub fn forget_steps(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
+
+    fn step(&mut self, back: bool) -> Result<(), String> {
+        let (from, to) = if back {
+            (&mut self.undo, &mut self.redo)
+        } else {
+            (&mut self.redo, &mut self.undo)
+        };
+        let Some(snapshot) = from.pop() else {
+            return Ok(());
+        };
+        if let Some(now) = Snapshot::take(&snapshot.dir) {
+            to.push(now);
+        }
+        snapshot.restore()?;
+        self.load_plugin(&snapshot.dir)
+    }
+
     /// Writes plugin `id`'s numbering.
     pub fn save_inputs(&mut self, id: &str, inputs: &Inputs) -> Result<(), String> {
         let dir = self.editable(id)?;
+        self.remember(&dir);
         let path = dir.join(INPUTS);
         inputs
             .save(&path)
@@ -156,6 +260,10 @@ impl Store {
         // A change that would not load is not written.
         toml::from_str::<gob_devices::Manifest>(&changed)
             .map_err(|e| format!("{}: {}", path.display(), e.message()))?;
+        if changed == text {
+            return Ok(());
+        }
+        self.remember(&dir);
         write_text(&path, &changed)?;
         self.load_plugin(&dir)
     }

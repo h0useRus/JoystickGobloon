@@ -193,6 +193,7 @@ status-whitelisted = 已将 Joystick Gobloon 添加到 HidHide 白名单。
 
 # Applications
 apps-add = 添加应用程序
+apps-add-file = 选择程序文件…
 apps-empty = 暂无应用程序。添加游戏或程序以进行设置。
 apps-missing = 未找到文件
 apps-missing-text = 该程序已不存在。要从列表中移除吗？
@@ -1045,10 +1046,10 @@ alert-script-error = 脚本错误
 
 # Game bindings page (game export)
 nav-game = 游戏绑定
-nav-label-devices = 设备
+nav-label-devices = 配置
 nav-label-apps = 程序
 nav-label-vjoy = 模拟
-nav-label-viewer = 输入
+nav-label-viewer = 预览
 nav-label-calibration = 校准
 nav-label-scripts = 脚本
 nav-label-game = 游戏

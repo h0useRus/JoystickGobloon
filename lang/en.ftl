@@ -193,6 +193,7 @@ status-whitelisted = Joystick Gobloon was added to the HidHide whitelist.
 
 # Applications
 apps-add = Add application
+apps-add-file = Choose a program file…
 apps-empty = No applications yet. Add a game or a program to set it up.
 apps-missing = File not found
 apps-missing-text = The program is not there any more. Remove it from the list?
@@ -1057,10 +1058,10 @@ alert-script-error = Script error
 
 # Game bindings page (game export)
 nav-game = Game bindings
-nav-label-devices = Devices
+nav-label-devices = Profile
 nav-label-apps = Apps
 nav-label-vjoy = Emulation
-nav-label-viewer = Inputs
+nav-label-viewer = Preview
 nav-label-calibration = Calibration
 nav-label-scripts = Scripts
 nav-label-game = Game

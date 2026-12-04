@@ -209,11 +209,6 @@ impl VJoyView {
             if self.config.busy() {
                 ui.spinner();
             }
-            if self.config.available() {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.add_buttons(ui, i18n, caps.max_gamepads, locked);
-                });
-            }
         });
         self.config.message(ui);
         if !caps.persistent {
@@ -436,14 +431,40 @@ impl VJoyView {
         }
     }
 
-    /// "Add a virtual stick" and, where the backend has gamepads, "Add a virtual gamepad".
-    fn add_buttons(&mut self, ui: &mut egui::Ui, i18n: &I18n, max_pads: u32, locked: bool) {
+    /// The page's toolbar buttons: add a virtual stick, add a virtual gamepad (where the
+    /// backend has them), and remove the stick or gamepad whose tab is open.
+    /// `locked`: a profile is active and holds the devices.
+    pub fn toolbar(&mut self, ui: &mut egui::Ui, i18n: &I18n, locked: bool) {
+        let Ok(vjoy) = &self.vjoy else {
+            return;
+        };
+        if !self.config.available() {
+            return;
+        }
+        let max_pads = vjoy.capabilities().max_gamepads;
         let idle = !locked && !self.config.busy();
-        // Right to left: the gamepad's button first.
+        let used: Vec<u32> = self.devices.iter().map(|d| d.id).collect();
+        let free = self.config.free_id(&used);
+        let can = idle && free.is_some() && self.draft.is_none();
+        let r =
+            style::toolbar_button_badged(ui, can, icon::JOYSTICK, icon::PLUS, &i18n.tr("vjoy-add"));
+        let r = if free.is_none() {
+            r.on_disabled_hover_text(i18n.tr("vjoy-add-max"))
+        } else {
+            r
+        };
+        if let (true, Some(id)) = (r.clicked(), free) {
+            self.add(id);
+        }
         if max_pads > 0 {
             let free = (1..=max_pads).find(|id| !self.gamepads.iter().any(|g| g.id == *id));
-            let text = i18n.tr("gamepad-add");
-            let r = ui.add_enabled(idle && free.is_some(), egui::Button::new(text));
+            let r = style::toolbar_button_badged(
+                ui,
+                idle && free.is_some(),
+                icon::GAME_CONTROLLER,
+                icon::PLUS,
+                &i18n.tr("gamepad-add"),
+            );
             let r = if free.is_none() {
                 r.on_disabled_hover_text(i18n.trf("gamepad-add-max", &[("n", max_pads.into())]))
             } else {
@@ -455,18 +476,34 @@ impl VJoyView {
                 self.select_pad(id);
             }
         }
-        let used: Vec<u32> = self.devices.iter().map(|d| d.id).collect();
-        let free = self.config.free_id(&used);
-        let text = i18n.tr("vjoy-add");
-        let can = idle && free.is_some() && self.draft.is_none();
-        let r = ui.add_enabled(can, egui::Button::new(text));
-        let r = if free.is_none() {
-            r.on_disabled_hover_text(i18n.tr("vjoy-add-max"))
-        } else {
-            r
+        // Remove what the open tab shows: a gamepad, the draft of a new stick, or a stick.
+        let draft = self.draft.as_ref().is_some_and(|d| d.id == self.selected);
+        let (glyph, tip, removable) = match self.pad {
+            Some(id) => (
+                icon::GAME_CONTROLLER,
+                i18n.trf("gamepad-delete-n", &[("n", id.into())]),
+                self.pad_test.as_ref().is_none_or(|t| t.device.is_none()),
+            ),
+            None if draft => (icon::JOYSTICK, i18n.tr("cancel"), true),
+            None => (
+                icon::JOYSTICK,
+                i18n.tr("vjoy-config-remove"),
+                self.devices.iter().any(|d| d.id == self.selected),
+            ),
         };
-        if let (true, Some(id)) = (r.clicked(), free) {
-            self.add(id);
+        if style::toolbar_button_badged(ui, idle && removable, glyph, icon::MINUS, &tip).clicked() {
+            match self.pad {
+                Some(id) => {
+                    self.config.gamepad(false, id, i18n);
+                    self.refreshed = None;
+                    self.pad = None;
+                }
+                None if draft => self.config.cancel_new(),
+                None => {
+                    self.release();
+                    self.config.ask_remove(self.selected);
+                }
+            }
         }
     }
 
@@ -518,21 +555,6 @@ impl VJoyView {
                 }
             }
             ui.label(RichText::new(i18n.tr("vjoy-test-hint")).weak());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let tip = i18n.trf("gamepad-delete-n", &[("n", id.into())]);
-                if style::icon_button(
-                    ui,
-                    can && !held && self.config.available(),
-                    icon::TRASH,
-                    &tip,
-                )
-                .clicked()
-                {
-                    self.config.gamepad(false, id, i18n);
-                    self.refreshed = None;
-                    self.pad = None;
-                }
-            });
         });
         legend(ui, i18n, marks, &mut self.shown);
         if let Some(e) = &self.error {

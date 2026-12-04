@@ -193,6 +193,7 @@ status-whitelisted = Joystick Gobloon을 HidHide 허용 목록에 추가했습�
 
 # Applications
 apps-add = 애플리케이션 추가
+apps-add-file = 프로그램 파일 선택…
 apps-empty = 아직 애플리케이션이 없습니다. 게임이나 프로그램을 추가해 설정하세요.
 apps-missing = 파일을 찾을 수 없음
 apps-missing-text = 프로그램이 더 이상 없습니다. 목록에서 제거할까요?
@@ -1045,10 +1046,10 @@ alert-script-error = 스크립트 오류
 
 # Game bindings page (game export)
 nav-game = 게임 바인딩
-nav-label-devices = 장치
+nav-label-devices = 프로필
 nav-label-apps = 프로그램
 nav-label-vjoy = 에뮬레이션
-nav-label-viewer = 입력
+nav-label-viewer = 미리보기
 nav-label-calibration = 보정
 nav-label-scripts = 스크립트
 nav-label-game = 게임

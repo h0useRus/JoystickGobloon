@@ -197,6 +197,7 @@ status-whitelisted = Joystick Gobloon добавлен в белый списо�
 
 # Applications
 apps-add = Добавить программу
+apps-add-file = Выбрать файл программы…
 apps-empty = Программ пока нет. Добавьте игру или программу, чтобы настроить её.
 apps-missing = Файл не найден
 apps-missing-text = Программы больше нет на этом месте. Убрать её из списка?
@@ -1065,10 +1066,10 @@ alert-script-error = Ошибка скрипта
 
 # Game bindings page (game export)
 nav-game = Привязки в игре
-nav-label-devices = Устройства
+nav-label-devices = Профиль
 nav-label-apps = Программы
 nav-label-vjoy = Эмуляция
-nav-label-viewer = Входы
+nav-label-viewer = Просмотр
 nav-label-calibration = Калибровка
 nav-label-scripts = Скрипты
 nav-label-game = Игра

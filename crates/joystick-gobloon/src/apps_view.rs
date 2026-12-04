@@ -205,32 +205,6 @@ impl AppsView {
         let hiding = self.hiding();
         // Hiding that cannot let single programs through (Linux): a muted eye says so.
         let hides_from_all = !hiding && self.hh.is_ok();
-        ui.horizontal(|ui| {
-            let add = format!("{}  {}", icon::PLUS, i18n.tr("apps-add"));
-            if ui.button(add).clicked()
-                && let Some(path) = program_dialog().pick_file()
-            {
-                self.add(path);
-            }
-            self.running_menu(ui, i18n);
-            if style::icon_button(ui, true, icon::ARROWS_CLOCKWISE, &i18n.tr("action-refresh"))
-                .clicked()
-            {
-                self.list = AppList::load();
-                self.modes.clear();
-                self.refresh();
-            }
-            if hiding {
-                ui.add_space(12.0);
-                let mut inverse = self.inverse;
-                let response = ui
-                    .add(style::switch(&mut inverse, i18n.tr("apps-inverse")))
-                    .on_hover_text(i18n.tr("apps-inverse-tip"));
-                if response.changed() {
-                    self.set_inverse(inverse, settings);
-                }
-            }
-        });
         if let Some(e) = &self.error {
             ui.colored_label(ui.visuals().warn_fg_color, e);
         }
@@ -409,41 +383,94 @@ impl AppsView {
     }
 
     /// "Add a running program": the programs with a window that are not on the page yet.
-    fn running_menu(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
-        let text = format!("{}  {}", icon::LIST_PLUS, i18n.tr("apps-add-running"));
+    /// The page's toolbar buttons: add a program (picked from a file or from the running
+    /// ones), read the list again, and, where hiding can let single programs through, swap
+    /// which programs see the hidden devices.
+    pub fn toolbar(&mut self, ui: &mut egui::Ui, i18n: &I18n, settings: &Settings) {
         let mut picked = None;
-        let menu = ui.menu_button(text, |ui| {
-            let list = &self.list;
-            let programs = self.running.get_or_insert_with(|| {
-                let own = std::env::current_exe().ok();
-                let mut programs = crate::platform::running_programs();
-                programs.retain(|p| {
-                    !own.as_deref().is_some_and(|o| same_path(o, &p.path))
-                        && !list.apps.iter().any(|a| same_path(&a.path, &p.path))
-                });
-                programs.sort_by_key(|p| p.name.to_lowercase());
-                programs.dedup_by(|a, b| same_path(&a.path, &b.path));
-                programs
-            });
-            if programs.is_empty() {
-                ui.label(RichText::new(i18n.tr("apps-add-running-none")).weak());
-            }
-            for p in programs.iter() {
-                let r = ui
-                    .button(&p.name)
-                    .on_hover_text(p.path.display().to_string());
-                if r.clicked() {
-                    picked = Some(p.path.clone());
-                    ui.close();
+        let mut browse = false;
+        let menu = style::toolbar_menu(
+            ui,
+            true,
+            icon::APP_WINDOW,
+            Some(icon::PLUS),
+            &i18n.tr("apps-add"),
+            |ui| {
+                if ui
+                    .button(format!(
+                        "{}  {}",
+                        icon::FOLDER_OPEN,
+                        i18n.tr("apps-add-file")
+                    ))
+                    .clicked()
+                {
+                    browse = true;
                 }
-            }
-        });
-        if menu.inner.is_none() || picked.is_some() {
+                ui.separator();
+                ui.label(RichText::new(i18n.tr("apps-add-running")).weak());
+                self.running_list(ui, i18n, &mut picked);
+            },
+        );
+        if menu.is_none() || picked.is_some() {
             self.running = None;
         }
         if let Some(path) = picked {
             self.add(path);
         }
+        if browse && let Some(path) = program_dialog().pick_file() {
+            self.add(path);
+        }
+        if style::toolbar_button(ui, true, icon::ARROWS_CLOCKWISE, &i18n.tr("action-refresh"))
+            .clicked()
+        {
+            self.list = AppList::load();
+            self.modes.clear();
+            self.refresh();
+        }
+        if self.hiding() {
+            let inverse = self.inverse;
+            let tip = format!(
+                "{}\n{}",
+                i18n.tr("apps-inverse"),
+                i18n.tr("apps-inverse-tip")
+            );
+            if style::toolbar_toggle(ui, inverse, icon::SWAP, &tip).clicked() {
+                self.set_inverse(!inverse, settings);
+            }
+        }
+    }
+
+    /// The running programs not on the page yet, as menu entries; the clicked one goes to
+    /// `picked`.
+    fn running_list(&mut self, ui: &mut egui::Ui, i18n: &I18n, picked: &mut Option<PathBuf>) {
+        let list = &self.list;
+        let programs = self.running.get_or_insert_with(|| {
+            let own = std::env::current_exe().ok();
+            let mut programs = crate::platform::running_programs();
+            programs.retain(|p| {
+                !own.as_deref().is_some_and(|o| same_path(o, &p.path))
+                    && !list.apps.iter().any(|a| same_path(&a.path, &p.path))
+            });
+            programs.sort_by_key(|p| p.name.to_lowercase());
+            programs.dedup_by(|a, b| same_path(&a.path, &b.path));
+            programs
+        });
+        if programs.is_empty() {
+            ui.label(RichText::new(i18n.tr("apps-add-running-none")).weak());
+        }
+        egui::ScrollArea::vertical()
+            .max_height(400.0)
+            .show(ui, |ui| {
+                for p in programs.iter() {
+                    let r = ui
+                        .button(&p.name)
+                        .on_hover_text(p.path.display().to_string());
+                    if r.clicked() {
+                        *picked = Some(p.path.clone());
+                        ui.close();
+                    }
+                }
+            });
     }
 
     /// The program's file is gone: offer to remove it from the page.
