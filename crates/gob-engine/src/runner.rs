@@ -936,8 +936,14 @@ fn run(mut engine: Engine, mut out: SystemOutput, shared: &Threads, on_change: &
                 engine.release_all(&mut out);
                 feed_initial(&mut r.engine, &mut out, &r.initial);
                 engine = r.engine;
+                let had_voice = out.voice.is_some();
                 out.set_services(r.services);
                 set_up_voice(&engine, &mut out);
+                // The voice service stopped or a new one started: what the old one reported
+                // (ready, listening) no longer holds.
+                if !(had_voice && out.voice.is_some()) {
+                    service = ServiceState::default();
+                }
                 voice_status = initial_voice_status(&engine, &out).map(|v| service.apply(v));
                 engine.activate(&mut out);
                 if r.fresh {

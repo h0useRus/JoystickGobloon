@@ -159,9 +159,9 @@ pub struct JoystickGobloonApp {
     tray_missing: bool,
     /// Voice commands and panels last handed to the activation ([`Self::set_services`]).
     services: gob_engine::Services,
-    /// The page shown and whether the window was in the tray, last frame
-    /// ([`Self::release_unseen`]).
-    shown: (Page, bool),
+    /// The page shown, whether the window was in the tray and whether the Game and Input viewer
+    /// pages had their own windows, last frame ([`Self::release_unseen`]).
+    shown: (Page, bool, bool, bool),
     /// When the memory left unused in the tray goes back to the system.
     trim_at: Option<std::time::Instant>,
     /// The window was shown from outside winit (tray, second start): sync it next frame.
@@ -405,7 +405,7 @@ impl JoystickGobloonApp {
             tray: None,
             tray_missing: crate::platform::tray_supported().is_err(),
             services: Default::default(),
-            shown: (Page::Devices, false),
+            shown: (Page::Devices, false, false, false),
             trim_at: None,
             restored: Default::default(),
             hide_frames: 0,
@@ -584,7 +584,8 @@ impl JoystickGobloonApp {
                 ctx.request_repaint_after(at - now);
             }
         }
-        let shown = (self.page, in_tray);
+        // A detached page's window closing counts too: that page is then out of sight.
+        let shown = (self.page, in_tray, self.game_window, self.viewer_window);
         if shown == self.shown {
             return;
         }
@@ -594,9 +595,20 @@ impl JoystickGobloonApp {
         }
         self.shown = shown;
         let away = |page: Page, own_window: bool| in_tray || (self.page != page && !own_window);
-        // The language list of Settings asked for the Chinese and Korean fonts.
+        // The language list of Settings asked for the Chinese and Korean fonts. Kept while the
+        // language, the profile or a device name needs them: those are noted only when they
+        // load, so their text would lose its glyphs.
         if away(Page::Settings, false) {
-            let keep = style::has_cjk(&self.i18n.tr("language-name"));
+            let keep = style::has_cjk(&self.i18n.tr("language-name"))
+                || self.profile.as_ref().is_some_and(|p| {
+                    style::has_cjk(&p.file_name())
+                        || style::has_cjk(&gob_gremlin::to_string(&p.profile))
+                })
+                || self
+                    .input
+                    .devices()
+                    .iter()
+                    .any(|d| style::has_cjk(&d.info.name));
             style::release_cjk(ctx, keep);
         }
         if away(Page::Game, self.game_window) {
