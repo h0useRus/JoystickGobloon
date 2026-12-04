@@ -159,6 +159,9 @@ pub struct JoystickGobloonApp {
     tray_missing: bool,
     /// Voice commands and panels last handed to the activation ([`Self::set_services`]).
     services: gob_engine::Services,
+    /// The page shown and whether the window was in the tray, last frame
+    /// ([`Self::release_unseen`]).
+    shown: (Page, bool),
     /// The window was shown from outside winit (tray, second start): sync it next frame.
     restored: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Started at logon with a tray icon: frames left in which the window is hidden again
@@ -400,6 +403,7 @@ impl JoystickGobloonApp {
             tray: None,
             tray_missing: crate::platform::tray_supported().is_err(),
             services: Default::default(),
+            shown: (Page::Devices, false),
             restored: Default::default(),
             hide_frames: 0,
             main_window,
@@ -555,6 +559,30 @@ impl JoystickGobloonApp {
         self.activation.set_services(services);
         if switched && self.activation.is_active() {
             self.activation.reload(Job::Edit, false);
+        }
+    }
+
+    /// Another page came up, or the window went to the tray: what the pages out of sight
+    /// loaded lets go of its memory, and loads again when they are shown. Only on the change,
+    /// so text that needs a released font loads it once and keeps it.
+    fn release_unseen(&mut self, ctx: &egui::Context) {
+        let in_tray = self.main_window.is_some_and(crate::platform::in_tray);
+        let shown = (self.page, in_tray);
+        if shown == self.shown {
+            return;
+        }
+        self.shown = shown;
+        let away = |page: Page, own_window: bool| in_tray || (self.page != page && !own_window);
+        // The language list of Settings asked for the Chinese and Korean fonts.
+        if away(Page::Settings, false) {
+            let keep = style::has_cjk(&self.i18n.tr("language-name"));
+            style::release_cjk(ctx, keep);
+        }
+        if away(Page::Game, self.game_window) {
+            self.game_view.release_pictures();
+        }
+        if away(Page::Viewer, self.viewer_window) {
+            self.viewer_view.release_pictures();
         }
     }
 
@@ -2679,6 +2707,7 @@ impl eframe::App for JoystickGobloonApp {
             self.settings.update_channel == crate::settings::UpdateChannel::Alpha,
         );
         self.sync_activation();
+        self.release_unseen(ctx);
         // Placing the overlay ends when its tab is not shown: another page, or the window
         // hidden or minimized (otherwise it would stay on screen catching clicks).
         let minimized = ctx.input(|i| i.viewport().minimized).unwrap_or(false);

@@ -87,6 +87,16 @@ pub fn load_cjk_if_wanted(ctx: &egui::Context) {
     }
 }
 
+/// Lets go of the Chinese and Korean fonts (tens of megabytes) unless `keep` (the program's
+/// language needs them); text that needs them loads them again ([`note_text`]). Call it when
+/// what asked for them is gone (the language list), not every frame.
+pub fn release_cjk(ctx: &egui::Context, keep: bool) {
+    if !keep && CJK_LOADED.swap(false, Ordering::Relaxed) {
+        CJK_WANTED.store(false, Ordering::Relaxed);
+        set_fonts(ctx, false);
+    }
+}
+
 /// Chinese and Korean glyphs from the system's fonts (`platform::cjk_fonts`), after egui's own
 /// fonts.
 fn add_cjk_fallbacks(fonts: &mut egui::FontDefinitions) {

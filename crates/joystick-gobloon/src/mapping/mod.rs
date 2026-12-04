@@ -132,6 +132,11 @@ impl Default for Mapper {
 }
 
 impl Mapper {
+    /// Lets go of the pictures made for the screen; [`Self::picture`] makes them again.
+    pub fn forget_pictures(&mut self) {
+        self.textures.clear();
+    }
+
     pub fn with(store: Store) -> Self {
         Self {
             store,
