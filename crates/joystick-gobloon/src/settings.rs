@@ -158,6 +158,8 @@ pub struct Settings {
     pub window_maximized: bool,
     /// The left rail shows its pages' names beside their icons.
     pub nav_labels: bool,
+    /// The top toolbar's buttons show a one-word name under their icons.
+    pub toolbar_labels: bool,
     /// Experimental features (joystick LEDs): hidden and not run while off. Not in the UI:
     /// `experimental = true` in settings.gob turns them on.
     pub experimental: bool,
@@ -457,6 +459,7 @@ impl Default for Settings {
             window_size: DEFAULT_WINDOW_SIZE,
             window_maximized: false,
             nav_labels: false,
+            toolbar_labels: false,
             calibration: BTreeMap::new(),
             debounce: BTreeMap::new(),
             leds: BTreeMap::new(),

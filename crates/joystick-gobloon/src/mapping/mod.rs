@@ -166,6 +166,7 @@ impl Mapper {
     /// Every frame: the controllers' readings, what the mapped one did since the last frame,
     /// and the plugins again when their files changed.
     pub fn update(&mut self, devices: &[DeviceState]) {
+        self.store.begin_step();
         self.devices = devices
             .iter()
             .filter(|d| !d.info.is_own() && d.info.guid != gob_core::LOGICAL_DEVICE_GUID)
@@ -213,6 +214,7 @@ impl Mapper {
     /// Mapping is done.
     pub fn done(&mut self) {
         self.editing = false;
+        self.store.forget_steps();
         self.detector = None;
         self.pending.clear();
         self.moving = None;
@@ -626,33 +628,63 @@ impl Mapper {
         }
     }
 
-    /// While mapping: the bar (done, the device's views, copying another device's controls),
-    /// the list of placed controls and the picture.
-    pub fn show(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
-        ui.horizontal(|ui| {
-            if ui
-                .button(format!("{}  {}", icon::CHECK, i18n.tr("map-done")))
+    /// The mapping's buttons (in the main toolbar, or above the picture in the viewer's own
+    /// window): done, undo, redo, copy another device's controls, export.
+    pub fn toolbar(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        // `label` and `tip` are i18n keys.
+        let tool = |ui: &mut egui::Ui, enabled: bool, glyph: &str, label: &str, tip: &str| {
+            let (label, tip) = (i18n.tr(label), i18n.tr(tip));
+            style::ToolbarItem::new(glyph, &label, &tip)
+                .enabled(enabled)
+                .show(ui)
                 .clicked()
-            {
-                self.done();
+        };
+        if tool(ui, true, icon::CHECK, "tb-done", "map-done") {
+            self.done();
+        }
+        let undo = self.store.can_undo();
+        if tool(
+            ui,
+            undo,
+            icon::ARROW_COUNTER_CLOCKWISE,
+            "tb-undo",
+            "action-undo",
+        ) {
+            let result = self.store.undo();
+            self.report(result);
+        }
+        let redo = self.store.can_redo();
+        if tool(ui, redo, icon::ARROW_CLOCKWISE, "tb-redo", "action-redo") {
+            let result = self.store.redo();
+            self.report(result);
+        }
+        ui.separator();
+        let can_copy = self.store.catalog.plugins.len() > 1;
+        if tool(ui, can_copy, icon::COPY, "tb-copy", "map-copy") {
+            self.copy = Some(CopyControls::default());
+        }
+        if tool(
+            ui,
+            self.plugin.is_some(),
+            icon::EXPORT,
+            "tb-export",
+            "map-export",
+        ) && let Some(id) = self.plugin.clone()
+        {
+            self.export_file(&id);
+        }
+    }
+
+    /// While mapping: the device's name (and with `bar` the [`Self::toolbar`] buttons), the
+    /// list of placed controls and the picture.
+    pub fn show(&mut self, ui: &mut egui::Ui, i18n: &I18n, bar: bool) {
+        ui.horizontal(|ui| {
+            if bar {
+                self.toolbar(ui, i18n);
+                ui.separator();
             }
             if let Some(name) = self.device_state().map(|d| d.info.name.trim().to_string()) {
                 ui.label(egui::RichText::new(name).strong());
-            }
-            let can_copy = self.store.catalog.plugins.len() > 1;
-            if style::icon_button(ui, can_copy, icon::COPY, &i18n.tr("map-copy")).clicked() {
-                self.copy = Some(CopyControls::default());
-            }
-            if style::icon_button(
-                ui,
-                self.plugin.is_some(),
-                icon::EXPORT,
-                &i18n.tr("map-export"),
-            )
-            .clicked()
-                && let Some(id) = self.plugin.clone()
-            {
-                self.export_file(&id);
             }
         });
         ui.separator();
