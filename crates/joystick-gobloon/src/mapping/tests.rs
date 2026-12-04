@@ -478,3 +478,19 @@ fn undo_takes_a_removed_control_back_and_redo_removes_it_again() {
     app.done();
     assert!(!app.store.can_undo());
 }
+
+#[test]
+fn writing_the_same_numbering_again_is_no_step() {
+    let f = Folders::new("same");
+    let mut app = app(&f);
+    app.store.begin_step();
+    app.delete_control("trigger");
+    app.store.undo().unwrap();
+    assert!(app.store.can_redo());
+    app.store.begin_step();
+    let inputs = app.plugin().unwrap().defaults.clone();
+    app.store.save_inputs(SAMPLE, &inputs).unwrap();
+    // Nothing changed: redo is still there and no new step came.
+    assert!(app.store.can_redo());
+    assert!(!app.store.can_undo());
+}

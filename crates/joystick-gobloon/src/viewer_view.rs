@@ -209,7 +209,22 @@ impl ViewerView {
         self.mapper.update(devices);
         self.mapper.dialogs(ui.ctx(), i18n);
         if self.mapper.editing {
-            // In the main window the mapping's buttons are in the main toolbar.
+            // In the main window the mapping's buttons are in the main toolbar, and Ctrl+Z / Ctrl+Y
+            // come through the main window's shortcuts; in its own window they are read here.
+            if detached && !ui.ctx().egui_wants_keyboard_input() {
+                let undo = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Z);
+                let redo = egui::KeyboardShortcut::new(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::Z,
+                );
+                let redo_y = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Y);
+                // The longer shortcut first: Ctrl+Shift+Z also matches Ctrl+Z.
+                if ui.input_mut(|i| i.consume_shortcut(&redo) || i.consume_shortcut(&redo_y)) {
+                    self.history(false);
+                } else if ui.input_mut(|i| i.consume_shortcut(&undo)) {
+                    self.history(true);
+                }
+            }
             self.mapper.show(ui, i18n, detached);
             return toggle;
         }
