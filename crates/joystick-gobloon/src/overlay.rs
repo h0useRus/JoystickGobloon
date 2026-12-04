@@ -439,6 +439,7 @@ fn lines(
         out.push(line(icon::MICROPHONE, p.voice_full_phrase(id)));
     }
     if settings.overlay_commands
+        && settings.voice_on
         && let Some(p) = profile
     {
         out.extend_from_slice(commands.of(p));

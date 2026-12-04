@@ -45,6 +45,8 @@ pub enum Change {
     Voice,
     /// Overlay settings changed.
     Overlay,
+    /// Panels (OSC) were switched on or off.
+    Panels,
 }
 
 /// What the attached controllers tell the settings pages.
@@ -135,10 +137,7 @@ pub fn show(
             .then_some(Change::Voice),
         SettingsTab::Overlay => crate::overlay::settings_tab(ui, i18n, settings, attached.overlay)
             .then_some(Change::Overlay),
-        SettingsTab::Panels => {
-            panels(ui, i18n, settings, &attached.osc);
-            None
-        }
+        SettingsTab::Panels => panels(ui, i18n, settings, &attached.osc),
         SettingsTab::Lighting => lighting(ui, i18n, settings, attached.led_devices),
         SettingsTab::About => {
             if about(ui, i18n, logo, updater, &mut settings.update_channel) {
@@ -151,7 +150,13 @@ pub fn show(
 
 /// Panels tab: receiving OSC (touch panels, Bitfocus Companion for Stream Deck and the like).
 /// The app applies the settings every frame.
-fn panels(ui: &mut egui::Ui, i18n: &I18n, settings: &mut Settings, status: &gob_input::OscStatus) {
+/// The Panels tab; [`Change::Panels`] when panels were switched on or off.
+fn panels(
+    ui: &mut egui::Ui,
+    i18n: &I18n,
+    settings: &mut Settings,
+    status: &gob_input::OscStatus,
+) -> Option<Change> {
     section_title(ui, icon::BROADCAST, &i18n.tr("settings-group-osc"));
     ui.label(RichText::new(i18n.tr("settings-osc-hint")).weak());
     ui.add_space(4.0);
@@ -222,6 +227,7 @@ fn panels(ui: &mut egui::Ui, i18n: &I18n, settings: &mut Settings, status: &gob_
     if on.changed() || port.changed() || network.changed() {
         settings.save();
     }
+    on.changed().then_some(Change::Panels)
 }
 
 /// Default LED colors per attached joystick with LED control.

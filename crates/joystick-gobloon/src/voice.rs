@@ -52,11 +52,14 @@ fn size(settings: &Settings) -> Size {
     Size::parse(&settings.voice_model_size)
 }
 
-/// How voice commands run with these settings; `None` while the model of their language is not
-/// installed (voice-input actions then do nothing).
+/// How voice commands run with these settings; `None` while they are off or the model of their
+/// language is not installed (voice-input actions then do nothing).
 pub fn config(settings: &Settings) -> Option<VoiceConfig> {
     // Called on start and after every voice setting: the natural voices follow too.
     apply_natural_voices(settings);
+    if !settings.voice_on {
+        return None;
+    }
     let dir = dir()?;
     let engine = engine(settings);
     let language = language(settings);
@@ -268,10 +271,23 @@ impl VoicePanel {
         if changed {
             self.disk.get_mut().found.clear();
         }
-        changed |= self.model_section(ui, i18n, settings);
+        // Off: no speech model is loaded and its options wait; text to speech stays.
+        let on = ui.add(style::switch(
+            &mut settings.voice_on,
+            i18n.tr("settings-voice-on"),
+        ));
+        if on.changed() {
+            self.hide();
+            changed = true;
+        }
+        on.on_hover_text(i18n.tr("settings-voice-on-tip"));
         ui.add_space(18.0);
-        changed |= self.microphone_section(ui, i18n, settings);
-        ui.add_space(18.0);
+        if settings.voice_on {
+            changed |= self.model_section(ui, i18n, settings);
+            ui.add_space(18.0);
+            changed |= self.microphone_section(ui, i18n, settings);
+            ui.add_space(18.0);
+        }
         changed |= self.natural_section(ui, i18n, settings);
         if changed {
             // Something was installed or removed (or a setting changed): look again.

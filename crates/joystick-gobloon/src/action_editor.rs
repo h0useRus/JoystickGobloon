@@ -380,6 +380,11 @@ pub struct Editor<'a> {
     pub leds: &'a HashSet<String>,
     /// Experimental features (light-led) are on; off, light-led cannot be added or edited.
     pub experimental: bool,
+    /// Voice commands are on; off, voice-input cannot be added and cards offer no voice
+    /// command.
+    pub voice_on: bool,
+    /// Panels (OSC) are on; off, send-osc cannot be added.
+    pub osc_on: bool,
     /// Curve edits keep a rising (or falling) curve from turning back.
     pub monotonic_curves: bool,
     /// A right click on empty space of the curve chart inverts the curve.
@@ -468,7 +473,7 @@ impl Editor<'_> {
         let voice = self
             .input
             .is_some_and(|(d, _)| d.eq_ignore_ascii_case(gob_core::VOICE_GUID));
-        if voice || !speakable(action) {
+        if voice || !self.voice_on || !speakable(action) {
             return;
         }
         // A link, not a recording: the microphone carries an arrow (go to its command) or a
@@ -548,9 +553,11 @@ impl Editor<'_> {
                     .input
                     .is_some_and(|(d, _)| d.eq_ignore_ascii_case(gob_core::VOICE_GUID));
                 let all = addable(self.behavior, mode, self.max_gamepads > 0);
+                let (voice_on, osc_on) = (self.voice_on, self.osc_on);
                 let offered = all.into_iter().filter(|(_, _, k)| {
                     (experimental || !matches!(k, NewAction::LightLed { .. }))
-                        && !(voice && matches!(k, NewAction::VoiceInput))
+                        && !((voice || !voice_on) && matches!(k, NewAction::VoiceInput))
+                        && (osc_on || !matches!(k, NewAction::SendOsc))
                 });
                 for (glyph, key, mut kind) in offered {
                     if ui

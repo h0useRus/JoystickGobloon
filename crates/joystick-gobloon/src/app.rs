@@ -157,6 +157,8 @@ pub struct JoystickGobloonApp {
     tray: Option<crate::tray::Tray>,
     /// The system cannot show a tray icon (a library missing): Settings says so.
     tray_missing: bool,
+    /// Voice commands and panels last handed to the activation ([`Self::set_services`]).
+    services: gob_engine::Services,
     /// The window was shown from outside winit (tray, second start): sync it next frame.
     restored: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Started at logon with a tray icon: frames left in which the window is hidden again
@@ -397,6 +399,7 @@ impl JoystickGobloonApp {
             update: None,
             tray: None,
             tray_missing: crate::platform::tray_supported().is_err(),
+            services: Default::default(),
             restored: Default::default(),
             hide_frames: 0,
             main_window,
@@ -406,8 +409,7 @@ impl JoystickGobloonApp {
         };
         app.update_tray(&cc.egui_ctx);
         app.activation.set_led_defaults(app.settings.led_defaults());
-        app.activation
-            .set_voice(crate::voice::config(&app.settings));
+        app.set_services();
         app.calibrations = app.settings.calibrations();
         for ((device, slot), c) in &app.calibrations {
             app.input.set_calibration(device, *slot, Some(*c));
@@ -536,6 +538,24 @@ impl JoystickGobloonApp {
             app.status = status;
         }
         app
+    }
+
+    /// Hands voice commands and panels as set to the activation. Switched on or off while a
+    /// profile runs: it reloads, so voice-input and send-osc actions follow at once and the
+    /// speech model is freed; other changes wait for the next start (a reload releases what
+    /// the profile holds down).
+    fn set_services(&mut self) {
+        let services = gob_engine::Services {
+            voice: crate::voice::config(&self.settings),
+            osc: self.settings.osc_on,
+        };
+        let switched = (services.voice.is_some(), services.osc)
+            != (self.services.voice.is_some(), self.services.osc);
+        self.services = services.clone();
+        self.activation.set_services(services);
+        if switched && self.activation.is_active() {
+            self.activation.reload(Job::Edit, false);
+        }
     }
 
     /// Creates or drops the tray icon to match the settings.
@@ -2436,6 +2456,8 @@ impl JoystickGobloonApp {
             .map(|d| d.info.guid.clone())
             .collect();
         self.devices_view.experimental = self.settings.experimental;
+        self.devices_view.voice_on = self.settings.voice_on;
+        self.devices_view.osc_on = self.settings.osc_on;
         self.devices_view.monotonic_curves = self.settings.monotonic_curves;
         self.devices_view.curve_right_click_invert = self.settings.curve_right_click_invert;
         if self.devices_view.curve_presets != self.settings.curve_presets {
@@ -2613,8 +2635,7 @@ impl JoystickGobloonApp {
                 self.settings.language = self.i18n.language().to_string();
                 self.status = self.i18n.tr("status-ready");
                 // Voice commands use the speech model of the language.
-                self.activation
-                    .set_voice(crate::voice::config(&self.settings));
+                self.set_services();
             }
             Change::PreviewLeds { device, leds } => {
                 let leds = leds
@@ -2627,10 +2648,7 @@ impl JoystickGobloonApp {
                 self.activation
                     .set_led_defaults(self.settings.led_defaults());
             }
-            Change::Voice => {
-                self.activation
-                    .set_voice(crate::voice::config(&self.settings));
-            }
+            Change::Voice | Change::Panels => self.set_services(),
             Change::Overlay => {}
         }
         self.settings.save();
@@ -3019,7 +3037,7 @@ impl eframe::App for JoystickGobloonApp {
                     );
                     ui.label(RichText::new(format!("{}  {mode}", icon::STACK)).size(12.0))
                         .on_hover_text(self.i18n.tr("label-mode"));
-                    if let Some(voice) = &status.voice {
+                    if let Some(voice) = status.voice.as_ref().filter(|_| self.settings.voice_on) {
                         ui.separator();
                         crate::voice_view::status_icon(ui, &self.i18n, voice);
                     }

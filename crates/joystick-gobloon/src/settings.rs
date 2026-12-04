@@ -97,6 +97,9 @@ pub struct Settings {
     pub curve_presets: Vec<SavedCurve>,
     /// Ask before saving makes a profile Joystick Gremlin cannot open.
     pub warn_gremlin_format: bool,
+    /// Voice commands are on. Off: the Voice tab of the Devices page is gone, voice-input
+    /// actions do nothing and no speech model is loaded.
+    pub voice_on: bool,
     /// Speech recognizer of voice commands: "vosk" (listens only for the phrases) or "sherpa"
     /// (sherpa-onnx, writes down any speech).
     pub voice_engine: String,
@@ -117,7 +120,9 @@ pub struct Settings {
     /// Keep the microphones of voice commands open while a profile runs (some are silent for a
     /// moment after they open); only what is said while listening is recognized.
     pub voice_keep_open: bool,
-    /// Receive OSC messages (touch panels, Bitfocus Companion) as inputs of the OSC tab.
+    /// Panels (OSC: touch panels, Bitfocus Companion) are on: messages received are inputs of
+    /// the OSC tab and send-osc actions send. Off: the OSC tab is gone and send-osc does
+    /// nothing.
     pub osc_on: bool,
     /// The UDP port OSC messages are received on.
     pub osc_port: u16,
@@ -420,6 +425,7 @@ impl Default for Settings {
             curve_right_click_invert: true,
             curve_presets: Vec::new(),
             warn_gremlin_format: true,
+            voice_on: true,
             voice_engine: "vosk".into(),
             tts_engine: "system".into(),
             voice_language: String::new(),
