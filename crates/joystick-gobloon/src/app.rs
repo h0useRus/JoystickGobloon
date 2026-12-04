@@ -162,8 +162,9 @@ pub struct JoystickGobloonApp {
     /// The page shown, whether the window was in the tray and whether the Game and Input viewer
     /// pages had their own windows, last frame ([`Self::release_unseen`]).
     shown: (Page, bool, bool, bool),
-    /// When the memory left unused in the tray goes back to the system.
-    trim_at: Option<std::time::Instant>,
+    /// In the tray: when to look at the memory next, and how much was left after the last
+    /// trim (`None` before the first).
+    trim: Option<(std::time::Instant, Option<u64>)>,
     /// The window was shown from outside winit (tray, second start): sync it next frame.
     restored: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Started at logon with a tray icon: frames left in which the window is hidden again
@@ -406,7 +407,7 @@ impl JoystickGobloonApp {
             tray_missing: crate::platform::tray_supported().is_err(),
             services: Default::default(),
             shown: (Page::Devices, false, false, false),
-            trim_at: None,
+            trim: None,
             restored: Default::default(),
             hide_frames: 0,
             main_window,
@@ -568,18 +569,32 @@ impl JoystickGobloonApp {
     /// Another page came up, or the window went to the tray: what the pages out of sight
     /// loaded lets go of its memory, and loads again when they are shown. Only on the change,
     /// so text that needs a released font loads it once and keeps it. A while after going to
-    /// the tray, the memory left unused goes back to the system.
+    /// the tray, the memory left unused goes back to the system, and again whenever it grew
+    /// there (a profile started from the tray, a speech model loaded after the first trim).
     fn release_unseen(&mut self, ctx: &egui::Context) {
+        use std::time::Duration;
         /// Long enough for the frames that free the released textures and fonts.
-        const TRIM_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+        const TRIM_AFTER: Duration = Duration::from_secs(3);
+        /// How often the memory is looked at in the tray: one frame, a cheap system call.
+        const TRIM_EVERY: Duration = Duration::from_secs(30);
+        /// Growth since the last trim that trims again.
+        const TRIM_GROWTH: u64 = 24 << 20;
         let in_tray = self.main_window.is_some_and(crate::platform::in_tray);
         let now = std::time::Instant::now();
-        if let Some(at) = self.trim_at {
+        if let Some((at, floor)) = self.trim {
             if !in_tray {
-                self.trim_at = None;
+                self.trim = None;
             } else if now >= at {
-                self.trim_at = None;
-                crate::platform::trim_memory();
+                let memory = || crate::platform::usage().map(|u| u.memory);
+                let mut after = floor;
+                // Where the memory cannot be read, every time.
+                let grown = memory().is_none_or(|m| floor.is_none_or(|f| m > f + TRIM_GROWTH));
+                if grown {
+                    crate::platform::trim_memory();
+                    after = memory();
+                }
+                self.trim = Some((now + TRIM_EVERY, after));
+                ctx.request_repaint_after(TRIM_EVERY);
             } else {
                 ctx.request_repaint_after(at - now);
             }
@@ -590,7 +605,7 @@ impl JoystickGobloonApp {
             return;
         }
         if in_tray && !self.shown.1 {
-            self.trim_at = Some(now + TRIM_AFTER);
+            self.trim = Some((now + TRIM_AFTER, None));
             ctx.request_repaint_after(TRIM_AFTER);
         }
         self.shown = shown;
