@@ -23,12 +23,13 @@ pub struct Store {
     checked: Option<Instant>,
     /// Downloads finished when the plugins were last loaded ([`super::download::downloaded`]).
     downloads: u64,
-    /// Plugins as they were before each change, newest last ([`Self::undo`]).
-    undo: Vec<Snapshot>,
-    /// Changes undone, newest last ([`Self::redo`]).
-    redo: Vec<Snapshot>,
-    /// The current step has its snapshot already: later writes belong to the same step.
-    step_taken: bool,
+    /// Steps to undo, newest last: each holds the plugins it changed as they were before
+    /// ([`Self::undo`]).
+    undo: Vec<Vec<Snapshot>>,
+    /// Steps undone, newest last, as the plugins were before undoing ([`Self::redo`]).
+    redo: Vec<Vec<Snapshot>>,
+    /// The newest undo step is the current one: later changes in it join it.
+    step_open: bool,
 }
 
 /// A plugin's two editable files as they were at one moment.
@@ -84,7 +85,7 @@ impl Store {
             downloads: 0,
             undo: Vec::new(),
             redo: Vec::new(),
-            step_taken: false,
+            step_open: false,
         };
         store.reload();
         store
@@ -177,22 +178,37 @@ impl Store {
     /// A new step starts: the next change can be undone on its own (the changes one user
     /// action makes in one frame undo together).
     pub fn begin_step(&mut self) {
-        self.step_taken = false;
+        self.step_open = false;
     }
 
-    /// Before a change to the plugin in `dir`: keeps how it was, once per step.
-    fn remember(&mut self, dir: &Path) {
-        if self.step_taken {
+    /// Before a change to the plugin in `dir`: how it is now, unless the open step has it
+    /// already.
+    fn before(&self, dir: &Path) -> Option<Snapshot> {
+        let kept = self.step_open
+            && self
+                .undo
+                .last()
+                .is_some_and(|step| step.iter().any(|s| s.dir == dir));
+        if kept { None } else { Snapshot::take(dir) }
+    }
+
+    /// After a change was written: how the plugin was before joins the open step (or starts
+    /// one), and what was undone cannot come back.
+    fn changed(&mut self, before: Option<Snapshot>) {
+        let Some(before) = before else {
             return;
-        }
-        if let Some(snapshot) = Snapshot::take(dir) {
-            self.undo.push(snapshot);
-            if self.undo.len() > UNDO_STEPS {
-                self.undo.remove(0);
+        };
+        match self.undo.last_mut() {
+            Some(step) if self.step_open => step.push(before),
+            _ => {
+                self.undo.push(vec![before]);
+                if self.undo.len() > UNDO_STEPS {
+                    self.undo.remove(0);
+                }
+                self.step_open = true;
             }
-            self.redo.clear();
-            self.step_taken = true;
         }
+        self.redo.clear();
     }
 
     pub fn can_undo(&self) -> bool {
@@ -219,30 +235,55 @@ impl Store {
         self.redo.clear();
     }
 
+    /// Undo (`back`) or redo one step. A step that cannot be written stays where it was.
     fn step(&mut self, back: bool) -> Result<(), String> {
-        let (from, to) = if back {
-            (&mut self.undo, &mut self.redo)
-        } else {
-            (&mut self.redo, &mut self.undo)
-        };
-        let Some(snapshot) = from.pop() else {
+        self.step_open = false;
+        let from = if back { &mut self.undo } else { &mut self.redo };
+        let Some(step) = from.pop() else {
             return Ok(());
         };
-        if let Some(now) = Snapshot::take(&snapshot.dir) {
-            to.push(now);
+        let now: Vec<Snapshot> = step.iter().filter_map(|s| Snapshot::take(&s.dir)).collect();
+        for (k, s) in step.iter().enumerate() {
+            if let Err(e) = s.restore() {
+                // The plugins already written go back as they were: the step stays whole.
+                for n in now
+                    .iter()
+                    .filter(|n| step[..k].iter().any(|s| s.dir == n.dir))
+                {
+                    let _ = n.restore();
+                }
+                let from = if back { &mut self.undo } else { &mut self.redo };
+                from.push(step);
+                return Err(e);
+            }
         }
-        snapshot.restore()?;
-        self.load_plugin(&snapshot.dir)
+        let to = if back { &mut self.redo } else { &mut self.undo };
+        to.push(now);
+        // Every changed plugin is loaded again, even when one of them fails to.
+        let mut result = Ok(());
+        for s in &step {
+            if let Err(e) = self.load_plugin(&s.dir)
+                && result.is_ok()
+            {
+                result = Err(e);
+            }
+        }
+        result
     }
 
     /// Writes plugin `id`'s numbering.
     pub fn save_inputs(&mut self, id: &str, inputs: &Inputs) -> Result<(), String> {
         let dir = self.editable(id)?;
-        self.remember(&dir);
         let path = dir.join(INPUTS);
+        // The same numbering again is neither written nor a step.
+        if Inputs::load(&path).is_ok_and(|old| old == *inputs) {
+            return Ok(());
+        }
+        let before = self.before(&dir);
         inputs
             .save(&path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
+        self.changed(before);
         self.load_plugin(&dir)
     }
 
@@ -263,8 +304,9 @@ impl Store {
         if changed == text {
             return Ok(());
         }
-        self.remember(&dir);
+        let before = self.before(&dir);
         write_text(&path, &changed)?;
+        self.changed(before);
         self.load_plugin(&dir)
     }
 

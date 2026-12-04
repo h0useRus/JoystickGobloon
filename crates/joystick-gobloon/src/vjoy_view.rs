@@ -489,7 +489,9 @@ impl VJoyView {
             None => (
                 icon::JOYSTICK,
                 i18n.tr("vjoy-config-remove"),
-                self.devices.iter().any(|d| d.id == self.selected),
+                // Its stored setup is read: the question shows with the device's editor.
+                self.devices.iter().any(|d| d.id == self.selected)
+                    && self.config.configs.iter().any(|c| c.id == self.selected),
             ),
         };
         let label = i18n.tr("tb-remove");
@@ -506,10 +508,8 @@ impl VJoyView {
                     self.pad = None;
                 }
                 None if draft => self.config.cancel_new(),
-                None => {
-                    self.release();
-                    self.config.ask_remove(self.selected);
-                }
+                // The tester lets go once the removal runs (a busy driver releases it).
+                None => self.config.ask_remove(self.selected),
             }
         }
     }

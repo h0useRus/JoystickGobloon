@@ -2405,7 +2405,7 @@ impl JoystickGobloonApp {
         });
     }
 
-    /// One toolbar button: `label` (one word, under the icon when labels are on) and `tip`
+    /// One toolbar button: `label` (a short name, under the icon when labels are on) and `tip`
     /// are i18n keys.
     fn tool(&self, ui: &mut egui::Ui, enabled: bool, glyph: &str, label: &str, tip: &str) -> bool {
         let (label, tip) = (self.i18n.tr(label), self.i18n.tr(tip));
