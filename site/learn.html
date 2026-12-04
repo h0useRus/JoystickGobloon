@@ -96,6 +96,9 @@
       <li><a href="index.html#platforms">Windows and Linux</a></li>
       <li><a href="index.html#faq">FAQ</a></li>
     </ul>
+    <a class="btn btn-white btn-sm nav-donate" href="https://www.paypal.com/paypalme/h0userus" rel="noopener">
+      <i class="ph-bold ph-heart" aria-hidden="true"></i> Donate
+    </a>
     <a class="btn btn-primary btn-sm nav-cta" href="https://github.com/h0useRus/JoystickGobloon/releases/latest">
       <i class="ph-bold ph-download-simple" aria-hidden="true"></i> Download
     </a>
@@ -119,6 +122,7 @@
       <li style="--i:10"><a href="index.html#platforms">Windows and Linux</a></li>
       <li style="--i:11"><a href="index.html#faq">FAQ</a></li>
       <li style="--i:12"><a class="btn btn-primary" href="https://github.com/h0useRus/JoystickGobloon/releases/latest"><i class="ph-bold ph-download-simple" aria-hidden="true"></i> Download for free</a></li>
+      <li style="--i:13"><a class="btn btn-white" href="https://www.paypal.com/paypalme/h0userus" rel="noopener"><i class="ph-bold ph-heart" aria-hidden="true"></i> Donate</a></li>
     </ul>
   </div>
 
@@ -508,7 +512,7 @@
           </article>
           <article class="learn-action" id="send-osc">
             <h3><i class="ph ph-paper-plane-right" aria-hidden="true"></i>Send OSC</h3>
-            <p>Sends an OSC message to a program or device: to Bitfocus Companion to change the text or color of a Stream Deck key, to a touch panel to light a control, or to anything else that listens for OSC. Set where to (127.0.0.1 is this computer; it starts with Companion's port, 12321), the address, and the arguments in order: integers, numbers, text, true, false, or the input's own value (0 to 1 for an axis, 1 or 0 for a button). On a button it sends on press, release or both; on an axis, every time the axis moves. Put it on the Events tab's Mode enter to show the mode on your panel. <a href="panels.html">Stream Deck and touch panels</a> shows the whole setup, and how panels send their keys and faders here as inputs.</p>
+            <p>Sends an OSC message to a program or device: to Bitfocus Companion to change the text or color of a Stream Deck key, to a touch panel to light a control, or to anything else that listens for OSC. Set where to (127.0.0.1 is this computer; it starts with Companion's port, 12321), the address, and the arguments in order: integers, numbers, text, true, false, or the input's own value (0 to 1 for an axis, 1 or 0 for a button). On a button it sends on press, release or both; on an axis, every time the axis moves. Put it on the Events tab's Mode enter to show the mode on your panel. <a href="panels.html">Stream Deck and touch panels</a> shows the whole setup, and how panels send their keys and faders here as inputs. It sends only while <span class="term">Panels (OSC)</span> is on in Settings, Panels.</p>
             <figure class="shot"><img src="img/actions/send-osc.png" width="597" height="500" loading="lazy" alt="The /deck/mode input: Change mode to Landing, then Send OSC to 127.0.0.1 port 12321, address /location/1/0/2/style/text, one text argument LANDING, on press"></figure>
           </article>
           <article class="learn-action" id="description">

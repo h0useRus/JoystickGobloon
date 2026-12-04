@@ -1,0 +1,69 @@
+name: Something doesn't work
+description: Report a bug, a crash or something that behaves differently than it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time! A few details help a lot to find the cause quickly.
+        Not sure it is a bug? Asking on [Discord](https://discord.gg/8cd9APqwG4) first is fine too.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Settings > About shows it, e.g. `1.1.0` or `1.1.0-alpha.125`.
+      placeholder: 1.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: System
+      options:
+        - Windows (installer)
+        - Windows (portable zip)
+        - Linux (AppImage)
+        - Linux (built from source)
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected instead.
+      placeholder: The response curve on my throttle axis has no effect on the virtual joystick…
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      description: The steps, as short as you can. "Every time" or "only sometimes" helps too.
+      placeholder: |
+        1. Open the profile
+        2. Add a response curve to axis 3
+        3. Press Activate and move the axis
+    validations:
+      required: true
+  - type: textarea
+    id: devices
+    attributes:
+      label: Controllers and drivers
+      description: Your sticks, throttles, pedals and anything else involved (vJoy, HidHide, Wine or Proton, a panel…).
+      placeholder: Stick and throttle models, vJoy 2.1.9.1
+  - type: textarea
+    id: files
+    attributes:
+      label: Log and profile
+      description: |
+        Drag files right into this box.
+        - **Log:** set Settings > General > Log level to **All**, make the problem happen once more, then attach
+          `JoystickGobloon.log`. It lives next to the settings: `%APPDATA%\JoystickGobloon` on Windows,
+          `~/.config/JoystickGobloon` on Linux (portable copies: next to the program).
+        - **Profile:** the `.xml` file, if the problem is about a profile. Zip it if GitHub refuses the file.
+        - **Screenshot:** if something looks wrong.
+  - type: markdown
+    attributes:
+      value: |
+        Logs and profiles contain the names of your devices and folders, nothing else personal.
+        Have a quick look before attaching if you like.

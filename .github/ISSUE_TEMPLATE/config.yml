@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Read the documentation
+    url: https://h0userus.github.io/joystick-gobloon/learn.html
+    about: Every action with a picture of its editor, virtual devices, hiding, voice, scripts and the FAQ.
+  - name: Ask a question on Discord
+    url: https://discord.gg/8cd9APqwG4
+    about: Quick help with a setup, a profile or "how do I…". The fastest way to get an answer.
+  - name: Start a discussion
+    url: https://github.com/h0useRus/JoystickGobloon/discussions
+    about: Ideas that need talking through first, show-and-tell, profiles to share.

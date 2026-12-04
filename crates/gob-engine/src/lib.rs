@@ -27,7 +27,9 @@ pub use gob_script::ScriptError;
 pub use gob_voice::VoiceConfig;
 pub use lighting::to_led;
 pub use media::{Media, NaturalVoices, SpeechQueue, SpeechRequest, set_natural_voices, voices};
-pub use runner::{Latency, Reloader, Runner, RunnerStatus, VoiceHeard, VoiceStatus, wait_stopped};
+pub use runner::{
+    Latency, Reloader, Runner, RunnerStatus, Services, VoiceHeard, VoiceStatus, wait_stopped,
+};
 pub use tap::{OutputTap, Sent, Tapped};
 
 /// Gets the mouse output ready before the first [`nudge_mouse`] (Linux makes its virtual mouse

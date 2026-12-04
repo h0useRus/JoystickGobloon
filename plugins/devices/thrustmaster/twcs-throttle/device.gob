@@ -1,0 +1,116 @@
+# Thrustmaster TWCS Throttle.
+id = "thrustmaster-twcs-throttle"
+name = "TWCS Throttle"
+brand = "Thrustmaster"
+credit = "Product images (c) Thrustmaster"
+version = "1"
+
+[[match]]
+vid = 0x044F
+pid = 0xB687
+
+[[match]]
+vid = 0x044F
+name = "TWCS"
+
+[[view]]
+id = "main"
+name = "Throttle"
+image = "views/main.png"
+
+[[control]]
+id = "button_2"
+name = "Button 2"
+kind = "button"
+at = [648, 352]
+glyph = [885, 188]
+side = "right"
+
+[[control]]
+id = "button_3"
+name = "Button 3"
+kind = "button"
+at = [604, 362]
+glyph = [888, 60]
+
+[[control]]
+id = "button_4"
+name = "Button 4"
+kind = "button"
+at = [569, 347]
+glyph = [885, -76]
+
+[[control]]
+id = "button_5"
+name = "Button 5"
+kind = "button"
+at = [551, 409]
+glyph = [893, 342]
+
+[[control]]
+id = "button_6"
+name = "Button 6"
+kind = "button"
+at = [501, 386]
+glyph = [493, -178]
+side = "right"
+
+[[control]]
+id = "hat_2"
+name = "Hat 2"
+kind = "hat"
+at = [303, 358]
+glyph = [-117, 295]
+
+[[control]]
+id = "button_1"
+name = "Button 1"
+kind = "button"
+at = [271, 460]
+glyph = [-107, 664]
+
+[[control]]
+id = "hat_3"
+name = "Hat 3"
+kind = "hat"
+at = [280, 434]
+glyph = [-112, 490]
+
+[[control]]
+id = "hat_1"
+name = "Hat 1"
+kind = "hat"
+at = [350, 308]
+glyph = [-112, 115]
+
+[[control]]
+id = "throttle"
+name = "Throttle"
+kind = "axis"
+at = [591, 574]
+glyph = [960, 812]
+side = "right"
+
+[[control]]
+id = "rocker"
+name = "Rocker"
+kind = "axis"
+at = [605, 475]
+glyph = [955, 676]
+side = "right"
+
+[[control]]
+id = "wheel"
+name = "Wheel"
+kind = "axis"
+at = [696, 299]
+glyph = [948, 556]
+side = "right"
+
+[[control]]
+id = "mini_stick"
+name = "Mini-stick"
+kind = "stick"
+at = [501, 389]
+glyph = [-119, -155]
+side = "right"

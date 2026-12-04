@@ -96,6 +96,9 @@
       <li><a href="index.html#platforms">Windows and Linux</a></li>
       <li><a href="index.html#faq">FAQ</a></li>
     </ul>
+    <a class="btn btn-white btn-sm nav-donate" href="https://www.paypal.com/paypalme/h0userus" rel="noopener">
+      <i class="ph-bold ph-heart" aria-hidden="true"></i> Donate
+    </a>
     <a class="btn btn-primary btn-sm nav-cta" href="https://github.com/h0useRus/JoystickGobloon/releases/latest">
       <i class="ph-bold ph-download-simple" aria-hidden="true"></i> Download
     </a>
@@ -119,6 +122,7 @@
       <li style="--i:10"><a href="index.html#platforms">Windows and Linux</a></li>
       <li style="--i:11"><a href="index.html#faq">FAQ</a></li>
       <li style="--i:12"><a class="btn btn-primary" href="https://github.com/h0useRus/JoystickGobloon/releases/latest"><i class="ph-bold ph-download-simple" aria-hidden="true"></i> Download for free</a></li>
+      <li style="--i:13"><a class="btn btn-white" href="https://www.paypal.com/paypalme/h0userus" rel="noopener"><i class="ph-bold ph-heart" aria-hidden="true"></i> Donate</a></li>
     </ul>
   </div>
 
@@ -268,7 +272,7 @@
             <p>On Windows the virtual joysticks come from the <strong>vJoy</strong> driver. The Joystick Gobloon installer adds the signed vJoy 2.1.9.1 driver if it is missing. You never need the separate Configure vJoy tool: devices are made right in the app.</p>
             <ol class="numbered">
               <li>Open the <span class="term">Virtual joysticks</span> page in the left rail (the gamepad icon).</li>
-              <li>Press <span class="term">Add a virtual stick</span> at the top right of the page to add a stick; where gamepads are available, <span class="term">Add a virtual gamepad</span> next to it adds one. Sticks and gamepads share one row of tabs. A new stick starts as a copy of the first one.</li>
+              <li>Press <span class="term">Add a virtual stick</span> (the joystick with a plus in the top toolbar) to add a stick; where gamepads are available, <span class="term">Add a virtual gamepad</span> (the gamepad with a plus) next to it adds one. The button with a minus removes the stick or gamepad whose tab is open. Sticks and gamepads share one row of tabs. A new stick starts as a copy of the first one.</li>
               <li>Switch on the axes the game should see, set the number of <span class="term">Buttons</span> (up to 128) and <span class="term">Hats</span> (up to 4, either <span class="term">Continuous</span> or <span class="term">4 directions</span>).</li>
               <li>Press <span class="term">Create</span>, or <span class="term">Apply</span> for an existing device. Windows asks for administrator rights once per change.</li>
               <li>Repeat for the second stick. vJoy supports up to 16 devices.</li>
@@ -320,10 +324,10 @@
             <p>A hidden stick is not gone: a short list of programs still sees it. Joystick Gobloon puts itself on that list at start, so your profile keeps reading the sticks. You can turn that off in Settings with <span class="term">See hidden devices</span>, but then the profile cannot read hidden sticks.</p>
             <ol class="numbered">
               <li>Open the <span class="term">Applications</span> page in the left rail.</li>
-              <li>Press <span class="term">Add application</span> and pick the program, for example the stick vendor's configuration tool or a calibration utility.</li>
+              <li>Press <span class="term">Add application</span> (the window with a plus in the top toolbar), choose <span class="term">Choose a program file</span> and pick the program, for example the stick vendor's configuration tool or a calibration utility.</li>
               <li>Each row shows whether that program <span class="term">Sees hidden devices</span> or <span class="term">Does not see hidden devices</span>; switch it per program.</li>
             </ol>
-            <p><span class="term">Inverse application cloak</span> turns the list around: then only the listed programs are blind to hidden devices and every other program sees them. Use it when only one or two games should be kept from the real sticks.</p>
+            <p><span class="term">Inverse application cloak</span> (the arrows button in the top toolbar) turns the list around: then only the listed programs are blind to hidden devices and every other program sees them. Use it when only one or two games should be kept from the real sticks.</p>
             <p>The game itself should not be on the list in normal mode. If it is, it sees the real sticks again and inputs come in twice.</p>
             <p>On Linux there is no such list: a hidden stick is hidden from every program, and the eye on each row of the Applications page is grayed out. Joystick Gobloon itself still reads hidden sticks through System Gobloon. Hide or show a stick with the eye on its tab.</p>
           </article>
@@ -353,23 +357,24 @@
             <p>Each game on the <span class="term">Applications</span> page can have its own profile. While a profile is active, bringing that game to the front switches to its profile, so you no longer open the right one by hand before every game.</p>
             <ol class="numbered">
               <li>Open the <span class="term">Applications</span> page in the left rail.</li>
-              <li>Add the game: <span class="term">Add application</span> picks its program file, <span class="term">Add a running program</span> lists the programs that are open right now.</li>
+              <li>Add the game: <span class="term">Add application</span> in the top toolbar picks its program file or one of the programs open right now.</li>
               <li>In the game's row, pick its profile: the one open in the window, one another program uses, or <span class="term">Choose a file…</span>.</li>
               <li>Optionally pick the mode it starts in; <span class="term">Starting mode</span> keeps the profile's own.</li>
-              <li>Activate any profile with the play button. From then on the game in front decides.</li>
+              <li>Start the game: its profile activates by itself. Or activate any profile with the play button first; from then on the game in front decides.</li>
             </ol>
             <figure class="shot"><img src="img/apps-profiles.png" loading="lazy" width="1102" height="328" alt="Applications page: any other program runs Desktop.xml, FlightSim.exe runs Space flight.xml in mode Combat, RallyRacer.exe runs Rally.xml in its starting mode, radio.exe has no profile, and Joystick Gobloon's own row cannot get one"></figure>
-            <p>Programs are matched by their file name, so every copy of a game counts, also a test build or a second install. A Windows game under Wine or Proton on Linux is known by its <code>.exe</code>, the same as on Windows. On Linux the program in front is read from X11 windows, which is where Wine and Proton games run, also on a Wayland desktop through XWayland; a native Wayland window in front counts as any other program and keeps the profile. Programs without a profile, like a radio tool listed only to see hidden devices, count as any other program. Joystick Gobloon never picks a profile for itself.</p>
+            <p>Programs are matched by their file name, so every copy of a game counts, also a test build or a second install. A Windows game under Wine or Proton on Linux is known by its <code>.exe</code>, the same as on Windows. On Linux the program in front is read from X11 windows, which is where Wine and Proton games run, also on a Wayland desktop through XWayland. A game with a native Wayland window (Wine's Wayland driver, <code>PROTON_ENABLE_WAYLAND=1</code>) has no X11 window: while no X11 window is in front, the newest running Wine game with a profile counts as in front. So while such a game runs, a native Wayland program in front (a browser, the desktop) keeps the game's profile and <span class="term">Any other program</span> does not take over; Joystick Gobloon's own window in front keeps the running profile. Programs without a profile, like a radio tool listed only to see hidden devices, count as any other program. Joystick Gobloon never picks a profile for itself.</p>
             <p>The <span class="term">Any other program</span> row at the top sets a default profile: it runs whenever the program in front has no profile of its own, a browser, the desktop or a closed game's empty screen. Leave it on <span class="term">No profile</span> and anything else in front keeps the current profile.</p>
           </article>
 
           <article class="learn-action" id="per-program-switch">
             <h3><i class="ph ph-swap" aria-hidden="true"></i>When the profile switches</h3>
             <ul class="ticks">
-              <li><i class="ph-bold ph-check" aria-hidden="true"></i><span>Only while a profile is active. A stopped profile never switches, and stopping it by hand turns switching off until the next activation. After a stop the profile starts in its own starting mode again, not in the mode a game picked.</span></li>
+              <li><i class="ph-bold ph-check" aria-hidden="true"></i><span>No profile active: a game with a profile that starts (comes to the front) activates its profile in its starting mode, and when that game closes the profile stops (after you switched to other games with profiles, once all of them have closed). <span class="term">Settings</span> &gt; <span class="term">General</span> &gt; <span class="term">Activate a program's profile when it starts</span> turns this off. A profile you activated with the play button keeps running after a game closes.</span></li>
+              <li><i class="ph-bold ph-check" aria-hidden="true"></i><span>Stopping the profile by hand turns switching off until the next activation, and the games running then do not start it again until they are started anew. After a stop the profile starts in its own starting mode again, not in the mode a game picked.</span></li>
               <li><i class="ph-bold ph-check" aria-hidden="true"></i><span>A game with a profile comes to the front: within about a second its profile opens in the window and runs. The virtual joysticks and gamepads stay, so a running game does not lose them.</span></li>
               <li><i class="ph-bold ph-check" aria-hidden="true"></i><span>Several games with profiles are running: the one in front wins. Alt-tab to another of them and its profile runs.</span></li>
-              <li><i class="ph-bold ph-check" aria-hidden="true"></i><span>Anything else in front (the desktop, a browser) runs the profile of <span class="term">Any other program</span>; without one it changes nothing, and neither does closing a game: the current profile keeps running. Joystick Gobloon itself in front never switches.</span></li>
+              <li><i class="ph-bold ph-check" aria-hidden="true"></i><span>Anything else in front (the desktop, a browser) runs the profile of <span class="term">Any other program</span>; without one it changes nothing, and neither does closing a game: the current profile keeps running, unless that game activated it. Joystick Gobloon itself in front never switches.</span></li>
               <li><i class="ph-bold ph-check" aria-hidden="true"></i><span>Back to the same game after alt-tab: its profile keeps running as it was, in the mode you switched to. With a profile for any other program, the alt-tab ran that one, so the game's profile starts again in its starting mode.</span></li>
             </ul>
             <p>The status bar and the tray icon's tooltip say which program chose the profile, for example <em>FlightSim.exe in front: Space flight.xml runs</em>, and the Applications page highlights that program.</p>

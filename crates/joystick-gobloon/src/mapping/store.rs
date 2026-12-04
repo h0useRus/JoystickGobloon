@@ -23,7 +23,47 @@ pub struct Store {
     checked: Option<Instant>,
     /// Downloads finished when the plugins were last loaded ([`super::download::downloaded`]).
     downloads: u64,
+    /// Steps to undo, newest last: each holds the plugins it changed as they were before
+    /// ([`Self::undo`]).
+    undo: Vec<Vec<Snapshot>>,
+    /// Steps undone, newest last, as the plugins were before undoing ([`Self::redo`]).
+    redo: Vec<Vec<Snapshot>>,
+    /// The newest undo step is the current one: later changes in it join it.
+    step_open: bool,
 }
+
+/// A plugin's two editable files as they were at one moment.
+struct Snapshot {
+    dir: PathBuf,
+    manifest: String,
+    /// `None`: the plugin had no inputs file.
+    inputs: Option<String>,
+}
+
+impl Snapshot {
+    fn take(dir: &Path) -> Option<Self> {
+        Some(Self {
+            dir: dir.to_path_buf(),
+            manifest: std::fs::read_to_string(dir.join(MANIFEST)).ok()?,
+            inputs: std::fs::read_to_string(dir.join(INPUTS)).ok(),
+        })
+    }
+
+    fn restore(&self) -> Result<(), String> {
+        write_text(&self.dir.join(MANIFEST), &self.manifest)?;
+        let inputs = self.dir.join(INPUTS);
+        match &self.inputs {
+            Some(text) => write_text(&inputs, text),
+            None if inputs.exists() => {
+                std::fs::remove_file(&inputs).map_err(|e| format!("{}: {e}", inputs.display()))
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+/// How many steps undo keeps.
+const UNDO_STEPS: usize = 100;
 
 /// How often the plugin files are checked for changes.
 const CHECK_EVERY: Duration = Duration::from_secs(2);
@@ -43,6 +83,9 @@ impl Store {
             stamps: Vec::new(),
             checked: None,
             downloads: 0,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            step_open: false,
         };
         store.reload();
         store
@@ -132,13 +175,115 @@ impl Store {
         Ok(())
     }
 
+    /// A new step starts: the next change can be undone on its own (the changes one user
+    /// action makes in one frame undo together).
+    pub fn begin_step(&mut self) {
+        self.step_open = false;
+    }
+
+    /// Before a change to the plugin in `dir`: how it is now, unless the open step has it
+    /// already.
+    fn before(&self, dir: &Path) -> Option<Snapshot> {
+        let kept = self.step_open
+            && self
+                .undo
+                .last()
+                .is_some_and(|step| step.iter().any(|s| s.dir == dir));
+        if kept { None } else { Snapshot::take(dir) }
+    }
+
+    /// After a change was written: how the plugin was before joins the open step (or starts
+    /// one), and what was undone cannot come back.
+    fn changed(&mut self, before: Option<Snapshot>) {
+        let Some(before) = before else {
+            return;
+        };
+        match self.undo.last_mut() {
+            Some(step) if self.step_open => step.push(before),
+            _ => {
+                self.undo.push(vec![before]);
+                if self.undo.len() > UNDO_STEPS {
+                    self.undo.remove(0);
+                }
+                self.step_open = true;
+            }
+        }
+        self.redo.clear();
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Takes the last change back.
+    pub fn undo(&mut self) -> Result<(), String> {
+        self.step(true)
+    }
+
+    /// Makes the last undone change again.
+    pub fn redo(&mut self) -> Result<(), String> {
+        self.step(false)
+    }
+
+    /// Forgets every step (mapping is done).
+    pub fn forget_steps(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
+
+    /// Undo (`back`) or redo one step. A step that cannot be written stays where it was.
+    fn step(&mut self, back: bool) -> Result<(), String> {
+        self.step_open = false;
+        let from = if back { &mut self.undo } else { &mut self.redo };
+        let Some(step) = from.pop() else {
+            return Ok(());
+        };
+        let now: Vec<Snapshot> = step.iter().filter_map(|s| Snapshot::take(&s.dir)).collect();
+        for (k, s) in step.iter().enumerate() {
+            if let Err(e) = s.restore() {
+                // The plugins already written go back as they were: the step stays whole.
+                for n in now
+                    .iter()
+                    .filter(|n| step[..k].iter().any(|s| s.dir == n.dir))
+                {
+                    let _ = n.restore();
+                }
+                let from = if back { &mut self.undo } else { &mut self.redo };
+                from.push(step);
+                return Err(e);
+            }
+        }
+        let to = if back { &mut self.redo } else { &mut self.undo };
+        to.push(now);
+        // Every changed plugin is loaded again, even when one of them fails to.
+        let mut result = Ok(());
+        for s in &step {
+            if let Err(e) = self.load_plugin(&s.dir)
+                && result.is_ok()
+            {
+                result = Err(e);
+            }
+        }
+        result
+    }
+
     /// Writes plugin `id`'s numbering.
     pub fn save_inputs(&mut self, id: &str, inputs: &Inputs) -> Result<(), String> {
         let dir = self.editable(id)?;
         let path = dir.join(INPUTS);
+        // The same numbering again is neither written nor a step.
+        if Inputs::load(&path).is_ok_and(|old| old == *inputs) {
+            return Ok(());
+        }
+        let before = self.before(&dir);
         inputs
             .save(&path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
+        self.changed(before);
         self.load_plugin(&dir)
     }
 
@@ -156,7 +301,12 @@ impl Store {
         // A change that would not load is not written.
         toml::from_str::<gob_devices::Manifest>(&changed)
             .map_err(|e| format!("{}: {}", path.display(), e.message()))?;
+        if changed == text {
+            return Ok(());
+        }
+        let before = self.before(&dir);
         write_text(&path, &changed)?;
+        self.changed(before);
         self.load_plugin(&dir)
     }
 

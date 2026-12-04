@@ -96,6 +96,9 @@
       <li><a href="index.html#platforms">Windows and Linux</a></li>
       <li><a href="index.html#faq">FAQ</a></li>
     </ul>
+    <a class="btn btn-white btn-sm nav-donate" href="https://www.paypal.com/paypalme/h0userus" rel="noopener">
+      <i class="ph-bold ph-heart" aria-hidden="true"></i> Donate
+    </a>
     <a class="btn btn-primary btn-sm nav-cta" href="https://github.com/h0useRus/JoystickGobloon/releases/latest">
       <i class="ph-bold ph-download-simple" aria-hidden="true"></i> Download
     </a>
@@ -119,6 +122,7 @@
       <li style="--i:10"><a href="index.html#platforms">Windows and Linux</a></li>
       <li style="--i:11"><a href="index.html#faq">FAQ</a></li>
       <li style="--i:12"><a class="btn btn-primary" href="https://github.com/h0useRus/JoystickGobloon/releases/latest"><i class="ph-bold ph-download-simple" aria-hidden="true"></i> Download for free</a></li>
+      <li style="--i:13"><a class="btn btn-white" href="https://www.paypal.com/paypalme/h0userus" rel="noopener"><i class="ph-bold ph-heart" aria-hidden="true"></i> Donate</a></li>
     </ul>
   </div>
 
@@ -142,7 +146,7 @@
             <li><a href="#network">This computer or the network</a></li>
           </ul></li>
           <li><a class="toc-group" href="#stream-deck">Stream Deck with Companion</a><ul>
-            <li><a href="#receive">1. Receive OSC</a></li>
+            <li><a href="#receive">1. Switch panels on</a></li>
             <li><a href="#companion">2. Companion</a></li>
             <li><a href="#companion-key">3. A key sends a message</a></li>
             <li><a href="#inputs">4. The input in Joystick Gobloon</a></li>
@@ -187,9 +191,9 @@
         <section class="learn-group" id="stream-deck" aria-labelledby="stream-deck-title">
           <h2 id="stream-deck-title">Stream Deck with Companion</h2>
           <article class="learn-action" id="receive">
-            <h3><i class="ph ph-gear" aria-hidden="true"></i>1. Receive OSC</h3>
-            <p>Open <span class="term">Settings</span>, <span class="term">Panels</span> and switch on <span class="term">Receive OSC</span>. The port is where panels send to, 8000 unless you change it. The line below says <span class="term">Receiving on port 8000</span> once it works; if another program has the port, it says so, and you pick another one (and use the same in Companion).</p>
-            <figure class="shot"><img src="img/osc-settings.png" loading="lazy" width="1102" height="732" alt="Settings, Panels: Receive OSC switched on, port 8000, From the network off, and the line Receiving on port 8000"></figure>
+            <h3><i class="ph ph-gear" aria-hidden="true"></i>1. Switch panels on</h3>
+            <p>Open <span class="term">Settings</span>, <span class="term">Panels</span> and switch on <span class="term">Panels (OSC)</span>. While it is off, the OSC tab of the Devices page is hidden, OSC inputs in a profile do nothing and Send OSC actions send nothing. The port is where panels send to, 8000 unless you change it. The line below says <span class="term">Receiving on port 8000</span> once it works; if another program has the port, it says so, and you pick another one (and use the same in Companion).</p>
+            <figure class="shot"><img src="img/osc-settings.png" loading="lazy" width="1102" height="732" alt="Settings, Panels: Panels (OSC) switched on, port 8000, From the network off, and the line Receiving on port 8000"></figure>
           </article>
           <article class="learn-action" id="companion">
             <h3><i class="ph ph-plugs-connected" aria-hidden="true"></i>2. Companion</h3>
@@ -251,7 +255,7 @@
           <article class="learn-action" id="troubleshooting">
             <h3><i class="ph ph-first-aid-kit" aria-hidden="true"></i>When something is off</h3>
             <ul>
-              <li><strong>The OSC tab says receiving is off</strong>: switch on Receive OSC in Settings, Panels; the button on the tab goes there.</li>
+              <li><strong>There is no OSC tab, or Send OSC does nothing</strong>: switch on Panels (OSC) in Settings, Panels.</li>
               <li><strong>The port is taken</strong>: another program listens on it. Choose another port in Settings, Panels and the same one in Companion or the panel app.</li>
               <li><strong>Nothing is received</strong>: check the target in Companion (host 127.0.0.1, the port from the settings). From a tablet: From the network on, the computer's address in the app, both on the same network, and Joystick Gobloon allowed in the Windows firewall for private networks.</li>
               <li><strong>Received, but nothing happens</strong>: the profile must be active, and the address must be exactly the input's. The <span class="term">Last value</span> line shows what arrived for an input.</li>

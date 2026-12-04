@@ -8,6 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::settings::Theme;
 
+/// Joystick Gobloon's green, the accent of the dark theme (the light one is darker).
+pub const DEFAULT_ACCENT: [u8; 3] = [0x8c, 0xc8, 0x2c];
+
 /// The app's colors, light and dark.
 const PALETTES: Palettes = Palettes {
     dark: Palette {
@@ -84,6 +87,16 @@ pub fn load_cjk_if_wanted(ctx: &egui::Context) {
     }
 }
 
+/// Lets go of the Chinese and Korean fonts (tens of megabytes) unless `keep` (the program's
+/// language needs them); text that needs them loads them again ([`note_text`]). Call it when
+/// what asked for them is gone (the language list), not every frame.
+pub fn release_cjk(ctx: &egui::Context, keep: bool) {
+    if !keep && CJK_LOADED.swap(false, Ordering::Relaxed) {
+        CJK_WANTED.store(false, Ordering::Relaxed);
+        set_fonts(ctx, false);
+    }
+}
+
 /// Chinese and Korean glyphs from the system's fonts (`platform::cjk_fonts`), after egui's own
 /// fonts.
 fn add_cjk_fallbacks(fonts: &mut egui::FontDefinitions) {
@@ -105,16 +118,32 @@ fn add_cjk_fallbacks(fonts: &mut egui::FontDefinitions) {
     }
 }
 
-/// The app's palette and the theme from the settings; [`Theme::System`] follows the system's
-/// light/dark setting, also when it changes while the app runs (see [`follow_system_theme`]).
-pub fn apply(ctx: &egui::Context, theme: Theme) {
+/// The app's palette with the user's accent (`None` = the green) and the theme from the
+/// settings; [`Theme::System`] follows the system's light/dark setting, also when it changes
+/// while the app runs (see [`follow_system_theme`]).
+pub fn apply(ctx: &egui::Context, theme: Theme, accent: Option<[u8; 3]>) {
     let preference = match theme {
         Theme::Light => egui::ThemePreference::Light,
         Theme::Dark => egui::ThemePreference::Dark,
         Theme::System => egui::ThemePreference::System,
     };
-    gob_ui::apply(ctx, &PALETTES, preference);
+    gob_ui::apply(ctx, &palettes(accent), preference);
 }
+
+/// The palettes with `accent` as the dark theme's accent and a darker shade of it as the light
+/// one's (on white it needs more contrast), as the green has.
+fn palettes(accent: Option<[u8; 3]>) -> Palettes {
+    let mut palettes = PALETTES;
+    if let Some([r, g, b]) = accent {
+        palettes.dark.accent = Color32::from_rgb(r, g, b);
+        let darker = |c: u8| (f32::from(c) * LIGHT_SHADE).round() as u8;
+        palettes.light.accent = Color32::from_rgb(darker(r), darker(g), darker(b));
+    }
+    palettes
+}
+
+/// How much darker the light theme's accent is than the dark theme's.
+const LIGHT_SHADE: f32 = 0.8;
 
 /// Where the window library cannot tell the system's light/dark setting (X11, for one), egui
 /// uses its fallback theme: set it from the platform's own reading, light when there is none,
@@ -202,17 +231,18 @@ pub fn eye(ui: &egui::Ui, hidden: bool, active: bool) -> (&'static str, Color32)
 }
 
 /// The rail button of the Game bindings page: a gamepad wired to three contacts, drawn here
-/// because the icon font has nothing like it. Sized and coloured like [`nav_toggle`].
-pub fn game_nav_toggle(ui: &mut egui::Ui, selected: bool, tooltip: &str) -> egui::Response {
-    let response = nav_toggle(ui, selected, " ", tooltip);
-    let color = if selected {
-        accent(ui)
-    } else {
-        ui.style().interact(&response).fg_stroke.color
-    };
+/// because the icon font has nothing like it. Sized and coloured like a [`nav_item`].
+pub fn game_nav_item(
+    ui: &mut egui::Ui,
+    selected: bool,
+    label: &str,
+    expanded: bool,
+) -> egui::Response {
+    let response = nav_item(ui, selected, "", label, expanded);
+    let color = nav_color(ui, &response, selected);
     game_icon(
         ui.painter(),
-        response.rect.center(),
+        nav_icon_center(response.rect),
         LARGE_ICON_SIZE + 4.0,
         color,
     );
@@ -251,4 +281,24 @@ fn game_icon(painter: &egui::Painter, center: egui::Pos2, size: f32, color: Colo
         &[at(16.0, 12.5), at(16.0, 9.8), at(19.0, 9.8), at(19.0, 5.6)],
         at(19.0, 4.0),
     );
+}
+
+#[cfg(test)]
+mod accent_tests {
+    use super::*;
+
+    #[test]
+    fn default_accent_keeps_the_green() {
+        assert_eq!(palettes(None), PALETTES);
+        let [r, g, b] = DEFAULT_ACCENT;
+        assert_eq!(PALETTES.dark.accent, Color32::from_rgb(r, g, b));
+    }
+
+    #[test]
+    fn picked_accent_is_darker_in_the_light_theme() {
+        let p = palettes(Some([200, 100, 50]));
+        assert_eq!(p.dark.accent, Color32::from_rgb(200, 100, 50));
+        assert_eq!(p.light.accent, Color32::from_rgb(160, 80, 40));
+        assert_eq!(p.dark.panel, PALETTES.dark.panel);
+    }
 }

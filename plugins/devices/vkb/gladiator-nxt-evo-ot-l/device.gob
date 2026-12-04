@@ -30,7 +30,7 @@ id = "button_1"
 name = "Button 1"
 kind = "button"
 at = [582, 219]
-glyph = [691, 256]
+glyph = [701, 253]
 side = "right"
 
 [[control]]
@@ -38,7 +38,7 @@ id = "button_2"
 name = "Button 2"
 kind = "button"
 at = [582, 219]
-glyph = [689, 289]
+glyph = [701, 286]
 side = "right"
 
 [[control]]
@@ -46,7 +46,7 @@ id = "button_22"
 name = "Button 22"
 kind = "button"
 at = [612, 175]
-glyph = [696, 174]
+glyph = [701, 168]
 side = "right"
 
 [[control]]
@@ -54,7 +54,7 @@ id = "button_21"
 name = "Button 21"
 kind = "button"
 at = [612, 175]
-glyph = [695, 206]
+glyph = [701, 202]
 side = "right"
 
 [[control]]
@@ -62,7 +62,7 @@ id = "button_4"
 name = "Button 4"
 kind = "button"
 at = [582, 70]
-glyph = [701, 38]
+glyph = [701, 21]
 side = "right"
 
 [[control]]
@@ -70,7 +70,7 @@ id = "button_3"
 name = "Button 3"
 kind = "button"
 at = [480, 185]
-glyph = [687, 339]
+glyph = [701, 335]
 side = "right"
 
 [[control]]
@@ -79,7 +79,7 @@ name = "Hat 1"
 kind = "hat"
 parts = ["up", "right", "down", "left", "push"]
 at = [475, 122]
-glyph = [47, 124]
+glyph = [49, 105]
 side = "right"
 
 [[control]]
@@ -88,7 +88,7 @@ name = "Hat 2"
 kind = "hat"
 parts = ["up", "right", "down", "left", "push"]
 at = [509, 56]
-glyph = [48, 40]
+glyph = [49, 21]
 
 [[control]]
 id = "hat_3"
@@ -96,14 +96,14 @@ name = "Hat 3"
 kind = "hat"
 parts = ["up", "right", "down", "left", "push"]
 at = [368, 229]
-glyph = [49, 209]
+glyph = [49, 188]
 
 [[control]]
 id = "button_5"
 name = "Button 5"
 kind = "button"
 at = [339, 262]
-glyph = [683, 381]
+glyph = [701, 384]
 side = "right"
 
 [[control]]
@@ -111,42 +111,42 @@ id = "button_28"
 name = "Button 28"
 kind = "button"
 at = [162, 456]
-glyph = [39, 405]
+glyph = [49, 399]
 
 [[control]]
 id = "button_27"
 name = "Button 27"
 kind = "button"
 at = [201, 472]
-glyph = [39, 439]
+glyph = [49, 431]
 
 [[control]]
 id = "button_29"
 name = "Button 29"
 kind = "button"
 at = [246, 495]
-glyph = [39, 472]
+glyph = [49, 463]
 
 [[control]]
 id = "button_25"
 name = "Button 25"
 kind = "button"
 at = [118, 503]
-glyph = [39, 504]
+glyph = [49, 495]
 
 [[control]]
 id = "button_24"
 name = "Button 24"
 kind = "button"
 at = [178, 594]
-glyph = [220, 610]
+glyph = [307, 621]
 
 [[control]]
 id = "button_23"
 name = "Button 23"
 kind = "button"
 at = [205, 550]
-glyph = [235, 561]
+glyph = [307, 571]
 
 [[control]]
 id = "axis_x"
@@ -154,7 +154,7 @@ name = "Stick"
 kind = "stick"
 parts = ["x", "y", "twist"]
 at = [335, 434]
-glyph = [50, 297]
+glyph = [49, 271]
 side = "right"
 
 [[control]]
@@ -162,11 +162,11 @@ id = "button_26"
 name = "Button 26"
 kind = "button"
 at = [101, 558]
-glyph = [40, 538]
+glyph = [49, 527]
 
 [[control]]
 id = "axis_z"
 name = "Axis Z"
 kind = "axis"
 at = [143, 553]
-glyph = [35, 585]
+glyph = [132, 621]

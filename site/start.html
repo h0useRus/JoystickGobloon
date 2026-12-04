@@ -96,6 +96,9 @@
       <li><a href="index.html#platforms">Windows and Linux</a></li>
       <li><a href="index.html#faq">FAQ</a></li>
     </ul>
+    <a class="btn btn-white btn-sm nav-donate" href="https://www.paypal.com/paypalme/h0userus" rel="noopener">
+      <i class="ph-bold ph-heart" aria-hidden="true"></i> Donate
+    </a>
     <a class="btn btn-primary btn-sm nav-cta" href="https://github.com/h0useRus/JoystickGobloon/releases/latest">
       <i class="ph-bold ph-download-simple" aria-hidden="true"></i> Download
     </a>
@@ -119,6 +122,7 @@
       <li style="--i:10"><a href="index.html#platforms">Windows and Linux</a></li>
       <li style="--i:11"><a href="index.html#faq">FAQ</a></li>
       <li style="--i:12"><a class="btn btn-primary" href="https://github.com/h0useRus/JoystickGobloon/releases/latest"><i class="ph-bold ph-download-simple" aria-hidden="true"></i> Download for free</a></li>
+      <li style="--i:13"><a class="btn btn-white" href="https://www.paypal.com/paypalme/h0userus" rel="noopener"><i class="ph-bold ph-heart" aria-hidden="true"></i> Donate</a></li>
     </ul>
   </div>
 
@@ -156,6 +160,7 @@
           <li><a class="toc-group" href="#more">More</a><ul>
             <li><a href="#other-ways">Other ways to start</a></li>
             <li><a href="#overlay">Overlay over the game</a></li>
+            <li><a href="#left-rail">The left rail</a></li>
             <li><a href="#status-bar">The status bar</a></li>
             <li><a href="#keep-alive">Keep alive</a></li>
             <li><a href="#wizard-trouble">When the wizard is stuck</a></li>
@@ -171,7 +176,7 @@
             <h3><i class="ph ph-list-checks" aria-hidden="true"></i>What you need</h3>
             <ul class="ticks">
               <li><i class="ph-bold ph-check" aria-hidden="true"></i><span><strong>Windows 10 or 11:</strong> the installer. It adds the signed vJoy and HidHide drivers when they are missing. The portable zip installs no drivers: run the installer once, or install vJoy 2.1.9.1 and HidHide yourself.</span></li>
-              <li><i class="ph-bold ph-check" aria-hidden="true"></i><span><strong>Linux:</strong> the AppImage. A downloaded file does not start yet: right-click it, open <span class="term">Properties</span> and turn on <span class="term">Executable as Program</span> (or run <code>chmod +x</code> on it). Then double-click it and click <span class="term">Install</span> on the System Gobloon banner; the system asks for your password once. No driver is needed. After the first start Joystick Gobloon is in the application menu too.</span></li>
+              <li><i class="ph-bold ph-check" aria-hidden="true"></i><span><strong>Linux:</strong> the AppImage. A downloaded file does not start yet: right-click it, open <span class="term">Properties</span> and turn on <span class="term">Executable as Program</span> (or run <code>chmod +x</code> on it). Then double-click it and click <span class="term">Install</span> on the System Gobloon banner; the system asks for your password once. No driver is needed. After the first start Joystick Gobloon is in the application menu too. The tray icon needs the system's AppIndicator library: install <code>libayatana-appindicator</code> if your system lacks it (Settings &gt; Appearance says so), and on GNOME the AppIndicator extension as well. On Wayland, closing or minimizing to the tray minimizes the window, because Wayland does not let a window hide itself.</span></li>
               <li><i class="ph-bold ph-check" aria-hidden="true"></i><span><strong>Your controllers plugged in.</strong> The wizard lists only the controllers attached right now.</span></li>
               <li><i class="ph-bold ph-check" aria-hidden="true"></i><span><strong>A Joystick Gremlin profile?</strong> You can skip the wizard and import it instead; see <a href="#other-ways">Other ways to start</a>.</span></li>
             </ul>
@@ -201,7 +206,7 @@
             <h3><i class="ph ph-game-controller" aria-hidden="true"></i>Create them</h3>
             <p>The wizard maps each stick onto a virtual joystick that already exists, so create those first, on the <span class="term">Virtual joysticks</span> page in the left rail.</p>
             <ol class="numbered">
-              <li>Add one device per stick with the <span class="term">+</span> next to the device tabs.</li>
+              <li>Add one device per stick with the joystick-with-a-plus button in the top toolbar.</li>
               <li>Give each one at least as many axes, buttons and hats as its stick has. Then the wizard can map every input; what does not fit stays unmapped.</li>
               <li>Press <span class="term">Create</span>. On Windows, vJoy asks for administrator rights once per change; on Linux nothing is asked.</li>
             </ol>
@@ -292,6 +297,11 @@
             <figure class="shot"><img src="img/overlay.png" loading="lazy" width="1102" height="822" alt="Settings, Overlay: Show the overlay on, the show/hide shortcut Ctrl + Alt + F, the Done button while it is being placed with the hint to drag it, the lines it shows (mode and layer, active action description, latency, recognized voice command), and its look: text color, background, font size 16 pt and opacity 100 %"></figure>
           </article>
 
+          <article class="learn-action" id="left-rail">
+            <h3><i class="ph ph-sidebar-simple" aria-hidden="true"></i>The left rail</h3>
+            <p>The pages live in the rail on the left, one icon each; pointing at an icon names its page. The small arrow at the bottom of the rail (<i class="ph ph-caret-double-right" aria-hidden="true"></i>) shows a one-word name beside every icon, and the arrow back hides them again. Joystick Gobloon remembers your choice.</p>
+            <p>The toolbar at the top shows the buttons of the page you are on: on <span class="term">Profile</span> the wizard, new, open, save, undo and redo; on other pages what you add or remove there. The eye (device hiding) and the play button that activates the profile stay at its right end on every page. <span class="term">Settings</span>, <span class="term">Appearance</span>, <span class="term">Toolbar labels</span> shows a short name under every toolbar button.</p>
+          </article>
           <article class="learn-action" id="status-bar">
             <h3><i class="ph ph-info" aria-hidden="true"></i>The status bar</h3>
             <p>The bar at the bottom of the window shows, from the left:</p>

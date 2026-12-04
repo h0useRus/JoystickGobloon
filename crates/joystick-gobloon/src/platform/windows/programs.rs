@@ -109,6 +109,44 @@ pub(super) fn bring_to_front(window: u64) -> bool {
     }
 }
 
+/// Whether process `pid` still runs. A process this one may not open (protected, e.g. by an
+/// anti-cheat) counts as running: only a process id that names none counts as ended.
+pub(super) fn process_running(pid: u32) -> bool {
+    use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, WAIT_TIMEOUT};
+    use windows::Win32::System::Threading::{PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    // SAFETY: the handle is closed after the check.
+    unsafe {
+        match OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            Ok(h) => {
+                let running = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+                let _ = CloseHandle(h);
+                running
+            }
+            Err(e) => e.code() != ERROR_INVALID_PARAMETER.to_hresult(),
+        }
+    }
+}
+
+/// When process `pid` started (its creation time in 100 ns steps); `None` when this process
+/// may not ask (protected) or it does not run.
+pub(super) fn process_started(pid: u32) -> Option<u64> {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::GetProcessTimes;
+    // SAFETY: the handle is checked and closed; the times are written into locals.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut created, mut exited, mut kernel, mut user) = (
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+        );
+        let ok = GetProcessTimes(h, &mut created, &mut exited, &mut kernel, &mut user).is_ok();
+        let _ = CloseHandle(h);
+        ok.then(|| (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+    }
+}
+
 pub(super) fn running_programs() -> Vec<Program> {
     unsafe extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
         // SAFETY: `list` is the Vec passed to EnumWindows below, alive during the call.

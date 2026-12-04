@@ -148,6 +148,29 @@ enum Lit {
 }
 
 impl ViewerView {
+    /// The page is not shown: its device pictures leave the graphics memory (they are drawn
+    /// again when it is shown).
+    pub fn release_pictures(&mut self) {
+        self.mapper.forget_pictures();
+    }
+
+    /// The page's toolbar buttons: the mapping's while a picture is mapped, else none.
+    pub fn toolbar(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
+        if self.mapper.editing {
+            self.mapper.toolbar(ui, i18n);
+        }
+    }
+
+    /// Ctrl+Z / Ctrl+Y while a picture is mapped: undoes or redoes the mapping. False when
+    /// nothing is mapped (the profile's history then takes the keys).
+    pub fn history(&mut self, back: bool) -> bool {
+        if !self.mapper.editing {
+            return false;
+        }
+        self.mapper.history(back);
+        true
+    }
+
     /// `detached`: shown in its own window. Returns true when the user switches between
     /// the page and the separate window.
     pub fn show(
@@ -181,7 +204,23 @@ impl ViewerView {
         self.mapper.update(devices);
         self.mapper.dialogs(ui.ctx(), i18n);
         if self.mapper.editing {
-            self.mapper.show(ui, i18n);
+            // In the main window the mapping's buttons are in the main toolbar, and Ctrl+Z / Ctrl+Y
+            // come through the main window's shortcuts; in its own window they are read here.
+            if detached && !ui.ctx().egui_wants_keyboard_input() {
+                let undo = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Z);
+                let redo = egui::KeyboardShortcut::new(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::Z,
+                );
+                let redo_y = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Y);
+                // The longer shortcut first: Ctrl+Shift+Z also matches Ctrl+Z.
+                if ui.input_mut(|i| i.consume_shortcut(&redo) || i.consume_shortcut(&redo_y)) {
+                    self.history(false);
+                } else if ui.input_mut(|i| i.consume_shortcut(&undo)) {
+                    self.history(true);
+                }
+            }
+            self.mapper.show(ui, i18n, detached);
             return toggle;
         }
         if devices.is_empty() {

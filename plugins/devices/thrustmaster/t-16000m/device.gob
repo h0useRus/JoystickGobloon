@@ -1,0 +1,164 @@
+# Thrustmaster T.16000M FCS joystick.
+id = "thrustmaster-t-16000m"
+name = "T.16000M"
+brand = "Thrustmaster"
+credit = "Product images (c) Thrustmaster"
+version = "1"
+
+[[match]]
+vid = 0x044F
+pid = 0xB10A
+
+[[match]]
+vid = 0x044F
+name = "T.16000M"
+
+[[view]]
+id = "main"
+name = "Stick"
+image = "views/main.png"
+
+[[control]]
+id = "button_1"
+name = "Button 1"
+kind = "button"
+at = [467, 323]
+glyph = [756, -116]
+side = "right"
+
+[[control]]
+id = "button_2"
+name = "Button 2"
+kind = "button"
+at = [471, 518]
+glyph = [761, 1]
+
+[[control]]
+id = "button_3"
+name = "Button 3"
+kind = "button"
+at = [396, 422]
+glyph = [756, 128]
+
+[[control]]
+id = "button_4"
+name = "Button 4"
+kind = "button"
+at = [550, 420]
+glyph = [764, 255]
+side = "right"
+
+[[control]]
+id = "hat_1"
+name = "Hat 1"
+kind = "hat"
+at = [474, 423]
+glyph = [232, -103]
+side = "right"
+
+[[control]]
+id = "button_5"
+name = "Button 5"
+kind = "button"
+at = [210, 455]
+glyph = [32, 260]
+
+[[control]]
+id = "button_6"
+name = "Button 6"
+kind = "button"
+at = [260, 495]
+glyph = [33, 138]
+
+[[control]]
+id = "button_7"
+name = "Button 7"
+kind = "button"
+at = [314, 535]
+glyph = [26, 4]
+
+[[control]]
+id = "button_8"
+name = "Button 8"
+kind = "button"
+at = [302, 666]
+glyph = [31, 719]
+
+[[control]]
+id = "button_9"
+name = "Button 9"
+kind = "button"
+at = [245, 602]
+glyph = [32, 614]
+
+[[control]]
+id = "button_10"
+name = "Button 10"
+kind = "button"
+at = [202, 542]
+glyph = [30, 497]
+
+[[control]]
+id = "button_11"
+name = "Button 11"
+kind = "button"
+at = [690, 431]
+glyph = [1056, 127]
+side = "right"
+
+[[control]]
+id = "button_16"
+name = "Button 16"
+kind = "button"
+at = [700, 535]
+glyph = [1075, 494]
+side = "right"
+
+[[control]]
+id = "button_12"
+name = "Button 12"
+kind = "button"
+at = [638, 476]
+glyph = [1062, 262]
+side = "right"
+
+[[control]]
+id = "button_13"
+name = "Button 13"
+kind = "button"
+at = [601, 524]
+glyph = [1072, 368]
+side = "right"
+
+[[control]]
+id = "button_14"
+name = "Button 14"
+kind = "button"
+at = [607, 659]
+glyph = [1066, 778]
+side = "right"
+
+[[control]]
+id = "button_15"
+name = "Button 15"
+kind = "button"
+at = [655, 584]
+glyph = [1074, 624]
+side = "right"
+
+[[control]]
+id = "slider"
+name = "Slider"
+kind = "axis"
+at = [458, 831]
+glyph = [218, 1076]
+side = "right"
+
+[[control]]
+id = "stick"
+name = "Stick"
+kind = "stick"
+parts = ["x", "y", "twist"]
+at = [458, 621]
+glyph = [728, 1094]
+side = "right"

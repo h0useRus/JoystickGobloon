@@ -90,6 +90,9 @@ pub(crate) trait Desktop {
     fn in_tray(window: Self::Window) -> bool;
     /// On screen: visible, not minimized, not in the tray.
     fn window_shown(window: Self::Window) -> bool;
+    /// Gives memory the program holds but does not use back to the system (called a while
+    /// after the window went to the tray); what is touched again comes back by itself.
+    fn trim_memory();
     /// The user's double-click time (a tray click waits for it).
     fn double_click_time() -> Duration;
     /// Size of a tray icon in pixels at the current display scaling.
@@ -125,12 +128,25 @@ pub(crate) trait Desktop {
     fn run_installer(setup: &Path) -> Result<(), String>;
     /// Waits until process `pid` exits, at most `timeout`.
     fn wait_for_process(pid: u32, timeout: Duration);
+    /// Whether process `pid` still runs.
+    fn process_running(pid: u32) -> bool;
+    /// When process `pid` started, in any unit that tells two processes with the same id
+    /// apart; `None` when it does not run or the system does not tell.
+    fn process_started(_pid: u32) -> Option<u64> {
+        None
+    }
 
     /// The program in the foreground (its window has the focus); `None` when there is none or
     /// the system does not tell.
     fn foreground_program() -> Option<Program>;
     /// Running programs with a window the user can switch to.
     fn running_programs() -> Vec<Program>;
+    /// Programs that may have the window in front when [`Desktop::foreground_program`] sees
+    /// none (a window the system does not show to it), newest first; empty where it always
+    /// sees the window in front.
+    fn hidden_programs() -> Vec<Program> {
+        Vec::new()
+    }
     /// Whether this platform can bring another program's window to the front
     /// ([`Desktop::bring_to_front`]).
     fn window_switching() -> bool {
@@ -328,6 +344,10 @@ pub(crate) fn window_shown(window: Window) -> bool {
     Current::window_shown(window)
 }
 
+pub(crate) fn trim_memory() {
+    Current::trim_memory();
+}
+
 pub(crate) fn double_click_time() -> Duration {
     Current::double_click_time()
 }
@@ -380,6 +400,46 @@ pub(crate) fn run_installer(setup: &Path) -> Result<(), String> {
     Current::run_installer(setup)
 }
 
+pub(crate) fn process_running(pid: u32) -> bool {
+    Current::process_running(pid)
+}
+
+/// A process, told apart from a later one the system gives the same id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Process {
+    pub pid: u32,
+    /// When it started ([`Desktop::process_started`]); `None` when that could not be read.
+    started: Option<u64>,
+}
+
+impl Process {
+    /// Process `pid` as it runs now.
+    pub fn of(pid: u32) -> Self {
+        Self {
+            pid,
+            started: Current::process_started(pid),
+        }
+    }
+
+    /// Whether `pid` names this process (not a later one with its id).
+    pub fn is(&self, pid: u32) -> bool {
+        self.pid == pid && Self::of(pid).same_start(self)
+    }
+
+    /// Whether this process still runs (its id not taken by another one meanwhile).
+    pub fn running(&self) -> bool {
+        Current::process_running(self.pid) && Self::of(self.pid).same_start(self)
+    }
+
+    /// Start times differ only when both are known.
+    fn same_start(&self, other: &Self) -> bool {
+        match (self.started, other.started) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        }
+    }
+}
+
 pub(crate) fn wait_for_process(pid: u32, timeout: Duration) {
     Current::wait_for_process(pid, timeout);
 }
@@ -390,6 +450,10 @@ pub(crate) fn foreground_program() -> Option<Program> {
 
 pub(crate) fn running_programs() -> Vec<Program> {
     Current::running_programs()
+}
+
+pub(crate) fn hidden_programs() -> Vec<Program> {
+    Current::hidden_programs()
 }
 
 pub(crate) fn window_switching() -> bool {

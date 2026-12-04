@@ -312,23 +312,6 @@ impl VJoyConfig {
                 self.edit = None;
                 self.cancelled = true;
             }
-            if !new {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add_enabled(
-                            can,
-                            egui::Button::new(format!(
-                                "{}  {}",
-                                icon::TRASH,
-                                i18n.tr("vjoy-config-remove")
-                            )),
-                        )
-                        .clicked()
-                    {
-                        self.confirm_remove = Some(id);
-                    }
-                });
-            }
             if self.job.is_some() {
                 ui.spinner();
             }
@@ -337,6 +320,17 @@ impl VJoyConfig {
             ui.label(RichText::new(i18n.tr("vjoy-config-locked")).weak());
         }
         self.remove_dialog(ui.ctx(), i18n);
+    }
+
+    /// Asks whether to remove device `id` (the dialog shows with the device's editor).
+    pub fn ask_remove(&mut self, id: u32) {
+        self.confirm_remove = Some(id);
+    }
+
+    /// Drops the draft of a new device, as its Cancel button does.
+    pub fn cancel_new(&mut self) {
+        self.edit = None;
+        self.cancelled = true;
     }
 
     fn remove_dialog(&mut self, ctx: &egui::Context, i18n: &I18n) {

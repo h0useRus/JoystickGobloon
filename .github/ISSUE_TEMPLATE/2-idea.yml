@@ -1,0 +1,35 @@
+name: Idea or feature request
+description: Something Joystick Gobloon could do, or do better.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas are welcome! The story behind it (what you are trying to do in your game or setup) helps more than
+        a finished design: there may be a simpler way that fits the app.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The situation, and what gets in the way today.
+      placeholder: I fly with two throttles and want one button to switch which one drives the virtual axis…
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+      description: Your idea, as rough as you like. Sketches and screenshots are welcome.
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it now?
+      description: A workaround, another tool, or a Joystick Gremlin feature you miss.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: System
+      multiple: true
+      options:
+        - Windows
+        - Linux

@@ -213,6 +213,15 @@ impl super::Desktop for Desktop {
         window::shown(w)
     }
 
+    /// Freed heap goes back to the system (glibc keeps it for later otherwise).
+    fn trim_memory() {
+        #[cfg(target_env = "gnu")]
+        // SAFETY: takes no pointers; glibc locks its arenas itself.
+        unsafe {
+            libc::malloc_trim(0);
+        }
+    }
+
     /// The desktop's setting: KDE's `kdeglobals`, else GNOME's (GTK's) through gsettings,
     /// else 400 ms, the default of both.
     fn double_click_time() -> Duration {
@@ -326,12 +335,24 @@ impl super::Desktop for Desktop {
         update::wait_for_process(pid, timeout);
     }
 
+    fn process_running(pid: u32) -> bool {
+        programs::process_running(pid)
+    }
+
+    fn process_started(pid: u32) -> Option<u64> {
+        programs::process_started(pid)
+    }
+
     fn foreground_program() -> Option<super::Program> {
         programs::foreground_program()
     }
 
     fn running_programs() -> Vec<super::Program> {
         programs::running_programs()
+    }
+
+    fn hidden_programs() -> Vec<super::Program> {
+        programs::hidden_programs()
     }
 
     /// VmRSS of /proc/self/status (kB) and utime + stime of /proc/self/stat (clock ticks,

@@ -189,7 +189,7 @@ impl ScriptsView {
             ui.allocate_ui_with_layout(
                 egui::vec2(list_width, ui.available_height()),
                 egui::Layout::top_down(egui::Align::Min),
-                |ui| self.list(ui, i18n, profile, &scripts, ops),
+                |ui| self.list(ui, i18n, &scripts),
             );
             ui.separator();
             ui.vertical(|ui| {
@@ -212,43 +212,50 @@ impl ScriptsView {
         });
     }
 
-    fn list(
+    /// The page's toolbar buttons: a new script kept in the profile, a script file.
+    pub fn toolbar(
         &mut self,
         ui: &mut egui::Ui,
         i18n: &I18n,
         profile: &Profile,
-        scripts: &[ScriptInstance],
         ops: &mut Vec<Op>,
     ) {
-        ui.horizontal_wrapped(|ui| {
-            let new = format!("{} {}", icon::PLUS, i18n.tr("scripts-new"));
-            if ui.button(new).clicked() {
-                let n = scripts.len() + 1;
-                let name = i18n.trf("scripts-new-name", &[("n", n.to_string().into())]);
-                ops.push(Op::AddScript {
-                    name,
-                    source: ScriptSource::Code(TEMPLATE.into()),
-                });
-                self.selected = None;
-            }
-            let file = format!("{} {}", icon::FILE_PLUS, i18n.tr("scripts-add-file"));
-            if ui.button(file).clicked()
-                && let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Lua", &["lua", "luau"])
-                    .pick_file()
-            {
-                let name = path
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                ops.push(Op::AddScript {
-                    name,
-                    source: ScriptSource::File(path.display().to_string()),
-                });
-                self.selected = None;
-            }
-        });
-        ui.add_space(style::SPACE_S);
+        let (label, new) = (i18n.tr("tb-script"), i18n.tr("scripts-new"));
+        if style::ToolbarItem::new(icon::CODE, &label, &new)
+            .badge(icon::PLUS)
+            .show(ui)
+            .clicked()
+        {
+            let n = profile.script_instances().len() + 1;
+            let name = i18n.trf("scripts-new-name", &[("n", n.to_string().into())]);
+            ops.push(Op::AddScript {
+                name,
+                source: ScriptSource::Code(TEMPLATE.into()),
+            });
+            self.selected = None;
+        }
+        let (label, file) = (i18n.tr("tb-file"), i18n.tr("scripts-add-file"));
+        if style::ToolbarItem::new(icon::FILE_CODE, &label, &file)
+            .badge(icon::PLUS)
+            .show(ui)
+            .clicked()
+            && let Some(path) = rfd::FileDialog::new()
+                .add_filter("Lua", &["lua", "luau"])
+                .pick_file()
+        {
+            let name = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            ops.push(Op::AddScript {
+                name,
+                source: ScriptSource::File(path.display().to_string()),
+            });
+            self.selected = None;
+        }
+    }
+
+    fn list(&mut self, ui: &mut egui::Ui, i18n: &I18n, scripts: &[ScriptInstance]) {
         egui::ScrollArea::vertical()
             .id_salt("script-list")
             .show(ui, |ui| {
@@ -289,7 +296,6 @@ impl ScriptsView {
                     ui.add_space(style::SPACE_XS);
                 }
             });
-        let _ = profile;
     }
 
     #[allow(clippy::too_many_arguments)]

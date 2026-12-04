@@ -9,6 +9,8 @@ pub(super) struct InputNode {
     pub(super) key: (String, String, String),
     pub(super) label: String,
     pub(super) axis: bool,
+    /// The descriptions of the input's bindings that write the shown outputs.
+    pub(super) descriptions: Vec<String>,
 }
 
 pub(super) struct ActionNode {
@@ -25,6 +27,8 @@ pub(super) struct ActionNode {
 pub(super) struct Graph {
     pub(super) inputs: Vec<InputNode>,
     pub(super) outputs: Vec<GameOutput>,
+    /// Per output: the descriptions of the bindings writing it.
+    pub(super) output_descriptions: Vec<Vec<String>>,
     pub(super) actions: Vec<ActionNode>,
     /// (input, output) indices.
     pub(super) input_edges: Vec<(usize, usize)>,
@@ -123,6 +127,9 @@ impl Graph {
         let mut input_routes: Vec<String> = Vec::new();
         // Built once: a route is looked up per edge, and the graph is built every frame.
         let index = profile.action_index();
+        // Per binding: its descriptions, read once (one binding may write many outputs).
+        let mut described: HashMap<usize, Vec<String>> = HashMap::new();
+        let mut output_descriptions: Vec<Vec<String>> = vec![Vec::new(); outputs.len()];
         for (m, o) in outputs.iter().enumerate() {
             for (b, action) in sources.get(o).into_iter().flatten() {
                 let b = *b;
@@ -140,11 +147,22 @@ impl Graph {
                         inputs.push(InputNode {
                             label: input_label(i18n, profile, &key),
                             axis: binding.input_type() == InputType::Axis,
+                            descriptions: Vec::new(),
                             key,
                         });
                         inputs.len() - 1
                     }
                 };
+                let texts = described
+                    .entry(b)
+                    .or_insert_with(|| crate::devices_view::binding_descriptions(&index, binding));
+                for d in texts.iter() {
+                    for known in [&mut inputs[l].descriptions, &mut output_descriptions[m]] {
+                        if !known.contains(d) {
+                            known.push(d.clone());
+                        }
+                    }
+                }
                 let route = route_label(i18n, profile, &index, b, action);
                 match input_edges.iter().position(|e| *e == (l, m)) {
                     None => {
@@ -194,6 +212,7 @@ impl Graph {
         Self {
             inputs,
             outputs,
+            output_descriptions,
             actions,
             input_edges,
             input_routes,

@@ -355,12 +355,13 @@ pub fn caption(painter: &egui::Painter, pal: &Pal, at: Pos2, text: &str) {
 }
 
 /// A control drawn off its spot: a line from the edge of its glyph at `glyph` to a dot on the
-/// spot, bright while the control is worked.
+/// spot, a faded text color (it stays out of the way of the picture), in the accent while the
+/// control is worked.
 pub fn leader(painter: &egui::Painter, pal: &Pal, spot: Pos2, glyph: Pos2, reach: f32, lit: bool) {
     let color = if lit {
         pal.accent
     } else {
-        pal.accent.gamma_multiply(0.7)
+        pal.strong.gamma_multiply(0.6)
     };
     let away = glyph - spot;
     if away.length() > reach + 4.0 {
@@ -424,6 +425,20 @@ pub fn extent<'a>(
         }
     }
     rect
+}
+
+/// Room in points the glyphs moved off the picture (`size`) need past their spots: they are
+/// drawn at a fixed size whatever the picture's scale. 0 when none lies outside it.
+pub fn room<'a>(controls: impl IntoIterator<Item = &'a Control>, size: Vec2) -> f32 {
+    let picture = Rect::from_min_size(Pos2::ZERO, size);
+    controls
+        .into_iter()
+        .filter(|c| {
+            c.glyph
+                .is_some_and(|[x, y]| !picture.contains(Pos2::new(x, y)))
+        })
+        .map(|c| reach(c) + 4.0)
+        .fold(0.0, f32::max)
 }
 
 /// How far from its spot a control is still under the pointer.
@@ -533,5 +548,36 @@ pub fn control(
             };
             tag(painter, pal, at, &label, lit, strong, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn control(kind: &str, glyph: Option<[f32; 2]>) -> Control {
+        let glyph = glyph.map_or(String::new(), |[x, y]| format!("glyph = [{x}, {y}]"));
+        toml::from_str(&format!(
+            "id = \"c\"\nname = \"C\"\nkind = \"{kind}\"\nat = [50.0, 50.0]\n{glyph}"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn glyphs_beside_the_picture_get_room_for_their_size() {
+        let size = Vec2::new(100.0, 100.0);
+        let room = |c: &[Control]| room(c.iter(), size);
+        assert_eq!(room(&[control("hat", None)]), 0.0);
+        assert_eq!(
+            room(&[control("hat", Some([60.0, 40.0]))]),
+            0.0,
+            "on the picture"
+        );
+        assert_eq!(room(&[control("button", Some([120.0, 40.0]))]), TAG + 6.0);
+        let both = [
+            control("button", Some([-10.0, 40.0])),
+            control("hat", Some([120.0, 40.0])),
+        ];
+        assert_eq!(room(&both), RADIUS + 4.0);
     }
 }

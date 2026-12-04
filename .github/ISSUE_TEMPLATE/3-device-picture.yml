@@ -1,0 +1,41 @@
+name: Device picture
+description: Share a controller picture you made, fix one, or ask for one that is missing.
+labels: [device picture]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Pictures show your controller in the Input viewer with every control lighting up. You can make one yourself
+        in a few minutes: see [Device pictures](https://h0userus.github.io/joystick-gobloon/devices.html).
+        A finished picture helps every owner of that controller. Thank you for sharing it!
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What would you like to do?
+      options:
+        - Share a picture I made
+        - Fix a picture (wrong button, control in the wrong place)
+        - Ask for a controller that has no picture yet
+    validations:
+      required: true
+  - type: input
+    id: name
+    attributes:
+      label: Controller
+      description: The maker and model, and the name the system shows for it (on Windows in Game Controllers, `joy.cpl`).
+      placeholder: Maker, model, and the name Windows or Linux shows
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Picture or details
+      description: |
+        - **Sharing:** in the Input viewer open the controller's picture, then Edit mapping and the export button.
+          Attach the `.zip` here.
+        - **Fixing:** which control is wrong and what it should be.
+        - **Asking:** a link to the controller on the maker's site helps.
+
+        Use only photos you took yourself or are allowed to share.
+    validations:
+      required: true

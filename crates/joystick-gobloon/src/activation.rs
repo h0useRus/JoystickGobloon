@@ -31,6 +31,8 @@ pub enum Job {
     Switch,
     /// Activate from the tray menu.
     Tray,
+    /// Activate because a program with a profile started.
+    Program,
 }
 
 /// A finished start or reload.
@@ -61,8 +63,8 @@ struct Inner {
     /// Default LED colors, set when a profile that changed them stops; `None`: LED control
     /// is off (experimental features off).
     led_defaults: Option<Vec<gob_engine::Light>>,
-    /// How voice commands run; `None`: voice-input actions do nothing.
-    voice: Option<gob_engine::VoiceConfig>,
+    /// Voice commands and panels as the user set them.
+    services: gob_engine::Services,
     /// Mode the engine starts in instead of the profile's starting mode (the mode a program
     /// of the Applications page chose for its profile).
     start_mode: Option<String>,
@@ -85,7 +87,7 @@ impl Activation {
             starting: false,
             generation: 0,
             led_defaults: None,
-            voice: None,
+            services: Default::default(),
             start_mode: None,
             folder: None,
             file_errors: Vec::new(),
@@ -110,9 +112,10 @@ impl Activation {
         self.lock().led_defaults = defaults;
     }
 
-    /// Voice commands for the next start (a running profile keeps its own).
-    pub fn set_voice(&self, voice: Option<gob_engine::VoiceConfig>) {
-        self.lock().voice = voice;
+    /// Voice commands and panels for the next start or reload (a running profile takes them at
+    /// its next reload).
+    pub fn set_services(&self, services: gob_engine::Services) {
+        self.lock().services = services;
     }
 
     /// Mode the next start or reload begins in; `None`: the profile's starting mode.
@@ -315,7 +318,7 @@ fn start_now(shared: &Mutex<Inner>) -> Option<Result<(), String>> {
     while !input.scanned() && waited.elapsed() < SCAN_WAIT {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let (prepared, events, led_defaults, voice, ctx) = {
+    let (prepared, events, led_defaults, services, ctx) = {
         let mut inner = lock(shared);
         if inner.runner.is_some() {
             drop(inner);
@@ -333,7 +336,7 @@ fn start_now(shared: &Mutex<Inner>) -> Option<Result<(), String>> {
             prepared,
             events,
             inner.led_defaults.clone(),
-            inner.voice.clone(),
+            inner.services.clone(),
             inner.ctx.clone(),
         )
     };
@@ -348,7 +351,7 @@ fn start_now(shared: &Mutex<Inner>) -> Option<Result<(), String>> {
         events,
         &prepared.devices,
         led_defaults.as_deref(),
-        voice,
+        services,
         move || ctx.request_repaint(),
     );
     let mut inner = lock(shared);
@@ -373,19 +376,19 @@ fn start_now(shared: &Mutex<Inner>) -> Option<Result<(), String>> {
 
 fn reload_now(shared: &Mutex<Inner>, fresh: bool) -> Option<Result<(), String>> {
     // Nothing running or no profile: nothing to hand over, which is fine.
-    let (prepared, reloader) = {
+    let (prepared, reloader, services) = {
         let inner = lock(shared);
         let (Some(runner), Some(prepared)) = (inner.runner.as_ref(), prepare(&inner)) else {
             return Some(Ok(()));
         };
-        (prepared, runner.reloader())
+        (prepared, runner.reloader(), inner.services.clone())
     };
     let (profile, file_errors, files) = with_script_files(
         std::borrow::Cow::Owned(prepared.profile),
         prepared.folder.as_deref(),
     );
     let aliases = crate::substitute_view::auto_aliases(&profile, &prepared.devices);
-    if let Err(e) = reloader.reload(&profile, &aliases, &prepared.devices, fresh) {
+    if let Err(e) = reloader.reload(&profile, &aliases, &prepared.devices, fresh, services) {
         return Some(Err(e));
     }
     let mut inner = lock(shared);

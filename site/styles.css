@@ -208,6 +208,16 @@ code {
   background: var(--surface-2);
 }
 
+.btn-white {
+  border-color: var(--line);
+  background: #ffffff;
+  color: #131209;
+}
+
+.btn-white:hover {
+  background: #e9e9e2;
+}
+
 .btn-sm {
   font-size: 0.875rem;
   line-height: 1.25rem;
@@ -277,7 +287,8 @@ code {
   background: var(--surface-2);
 }
 
-.nav-cta {
+.nav-cta,
+.nav-donate {
   display: none;
 }
 
@@ -318,9 +329,10 @@ code {
   transform: rotate(-45deg);
 }
 
-@media (min-width: 1300px) {
+@media (min-width: 1480px) {
   .nav-links,
-  .nav-cta {
+  .nav-cta,
+  .nav-donate {
     display: flex;
   }
 

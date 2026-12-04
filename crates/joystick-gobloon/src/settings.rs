@@ -46,6 +46,8 @@ pub enum UpdateChannel {
 #[serde(default)]
 pub struct Settings {
     pub theme: Theme,
+    /// Accent color (RGB) the user picked; `None` = Joystick Gobloon's green.
+    pub accent: Option<[u8; 3]>,
     pub language: String,
     /// Reopen the last profile on startup.
     pub reopen_last: bool,
@@ -82,6 +84,9 @@ pub struct Settings {
     pub poll_interval_ms: u8,
     /// Activate the reopened profile on startup.
     pub activate_on_start: bool,
+    /// With no profile active, a program of the Applications page with a profile activates it
+    /// when it starts (comes to the front), and stops it when it ends.
+    pub program_starts_profile: bool,
     /// Look for a new release on startup and install it.
     pub check_updates: bool,
     /// Response curve editor: edits never make a rising (or falling) curve turn back.
@@ -92,6 +97,9 @@ pub struct Settings {
     pub curve_presets: Vec<SavedCurve>,
     /// Ask before saving makes a profile Joystick Gremlin cannot open.
     pub warn_gremlin_format: bool,
+    /// Voice commands are on. Off: the Voice tab of the Devices page is gone, voice-input
+    /// actions do nothing and no speech model is loaded.
+    pub voice_on: bool,
     /// Speech recognizer of voice commands: "vosk" (listens only for the phrases) or "sherpa"
     /// (sherpa-onnx, writes down any speech).
     pub voice_engine: String,
@@ -112,7 +120,9 @@ pub struct Settings {
     /// Keep the microphones of voice commands open while a profile runs (some are silent for a
     /// moment after they open); only what is said while listening is recognized.
     pub voice_keep_open: bool,
-    /// Receive OSC messages (touch panels, Bitfocus Companion) as inputs of the OSC tab.
+    /// Panels (OSC: touch panels, Bitfocus Companion) are on: messages received are inputs of
+    /// the OSC tab and send-osc actions send. Off: the OSC tab is gone and send-osc does
+    /// nothing.
     pub osc_on: bool,
     /// The UDP port OSC messages are received on.
     pub osc_port: u16,
@@ -146,6 +156,10 @@ pub struct Settings {
     pub window_size: [f32; 2],
     /// The main window was maximized when last seen.
     pub window_maximized: bool,
+    /// The left rail shows its pages' names beside their icons.
+    pub nav_labels: bool,
+    /// The top toolbar's buttons show a one-word name under their icons.
+    pub toolbar_labels: bool,
     /// Experimental features (joystick LEDs): hidden and not run while off. Not in the UI:
     /// `experimental = true` in settings.gob turns them on.
     pub experimental: bool,
@@ -390,6 +404,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::default(),
+            accent: None,
             language: gob_i18n::DEFAULT_LANG.into(),
             reopen_last: true,
             hidhide_whitelist_self: true,
@@ -408,11 +423,13 @@ impl Default for Settings {
             input_events: true,
             poll_interval_ms: gob_input::DEFAULT_POLL_INTERVAL.as_millis() as u8,
             activate_on_start: false,
+            program_starts_profile: true,
             check_updates: true,
             monotonic_curves: true,
             curve_right_click_invert: true,
             curve_presets: Vec::new(),
             warn_gremlin_format: true,
+            voice_on: true,
             voice_engine: "vosk".into(),
             tts_engine: "system".into(),
             voice_language: String::new(),
@@ -441,6 +458,8 @@ impl Default for Settings {
             log_level: LogLevel::default(),
             window_size: DEFAULT_WINDOW_SIZE,
             window_maximized: false,
+            nav_labels: false,
+            toolbar_labels: false,
             calibration: BTreeMap::new(),
             debounce: BTreeMap::new(),
             leds: BTreeMap::new(),

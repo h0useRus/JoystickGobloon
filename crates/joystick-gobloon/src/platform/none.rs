@@ -100,6 +100,8 @@ impl super::Desktop for Desktop {
         true
     }
 
+    fn trim_memory() {}
+
     fn double_click_time() -> Duration {
         Duration::from_millis(500)
     }
@@ -153,6 +155,10 @@ impl super::Desktop for Desktop {
     }
 
     fn wait_for_process(_pid: u32, _timeout: Duration) {}
+
+    fn process_running(_pid: u32) -> bool {
+        false
+    }
 
     fn foreground_program() -> Option<super::Program> {
         None

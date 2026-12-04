@@ -82,7 +82,7 @@ fn harness(app: Mapper) -> Harness<'static, Mapper> {
     let mut h = Harness::builder()
         .with_size(Vec2::new(1280.0, 820.0))
         .with_context_setup(|ctx| crate::style::install_fonts(ctx, false))
-        .build_ui_state(move |ui, app: &mut Mapper| app.show(ui, &i18n), app);
+        .build_ui_state(move |ui, app: &mut Mapper| app.show(ui, &i18n, true), app);
     h.run_steps(3);
     h
 }
@@ -191,6 +191,23 @@ fn tags_move_and_come_off() {
     // Its inputs can be placed again.
     h.state_mut().note(Input::Button(1));
     assert_eq!(h.state().pending, [Input::Button(1)]);
+}
+
+#[test]
+fn a_dragged_tag_lines_up_with_another() {
+    let f = Folders::new("snap");
+    let mut h = harness(app(&f));
+    // The hat is at x 60: dropped a little beside that column, the trigger snaps onto it.
+    let from = spot(&h, [40.0, 30.0]);
+    let to = spot(&h, [60.5, 60.0]);
+    drag(&mut h, from, to);
+    let trigger = f
+        .manifest()
+        .controls
+        .into_iter()
+        .find(|c| c.id == "trigger")
+        .unwrap();
+    assert_eq!(trigger.at, [60.0, 60.0]);
 }
 
 #[test]
@@ -434,4 +451,46 @@ fn a_control_moved_out_keeps_a_line_to_its_spot() {
     let (from, to) = (spot(&h, [115.0, 50.0]), spot(&h, [30.0, 20.0]));
     drag(&mut h, from, to);
     assert_eq!(trigger(&f).glyph, None);
+}
+
+#[test]
+fn undo_takes_a_removed_control_back_and_redo_removes_it_again() {
+    let f = Folders::new("undo");
+    let mut app = app(&f);
+    assert!(!app.store.can_undo());
+    app.store.begin_step();
+    // Two files written by one action: one step.
+    app.delete_control("trigger");
+    assert!(f.manifest().controls.iter().all(|c| c.id != "trigger"));
+    assert_eq!(f.inputs().get("trigger", "first"), None);
+    app.store.undo().unwrap();
+    assert!(f.manifest().controls.iter().any(|c| c.id == "trigger"));
+    assert!(f.inputs().get("trigger", "first").is_some());
+    assert!(!app.store.can_undo());
+    assert!(app.plugin().unwrap().control("trigger").is_some());
+    app.store.redo().unwrap();
+    assert!(f.manifest().controls.iter().all(|c| c.id != "trigger"));
+    // A new change drops what was undone.
+    app.store.undo().unwrap();
+    app.store.begin_step();
+    app.move_out("trigger", Some([5.0, 5.0]));
+    assert!(!app.store.can_redo());
+    app.done();
+    assert!(!app.store.can_undo());
+}
+
+#[test]
+fn writing_the_same_numbering_again_is_no_step() {
+    let f = Folders::new("same");
+    let mut app = app(&f);
+    app.store.begin_step();
+    app.delete_control("trigger");
+    app.store.undo().unwrap();
+    assert!(app.store.can_redo());
+    app.store.begin_step();
+    let inputs = app.plugin().unwrap().defaults.clone();
+    app.store.save_inputs(SAMPLE, &inputs).unwrap();
+    // Nothing changed: redo is still there and no new step came.
+    assert!(app.store.can_redo());
+    assert!(!app.store.can_undo());
 }

@@ -121,3 +121,29 @@ fn a_linked_tab_counts_its_profile_device_as_its_own() {
     // Down inputs of another device are not on this tab.
     assert!(owners(&p, &tab(OTHER), "Default").is_empty());
 }
+
+#[test]
+fn a_bindings_descriptions_come_from_its_root_label_and_description_actions() {
+    let inputs = binding(STICK, 1, "Default", "r", "");
+    let library = format!(
+        r#"<action id="r" type="root">{}<actions><action-id>d1</action-id><action-id>inner</action-id></actions></action>
+            <action id="inner" type="root"><actions><action-id>d2</action-id><action-id>d3</action-id></actions></action>
+            <action id="d1" type="description">{}</action>
+            <action id="d2" type="description">{}</action>
+            <action id="d3" type="description">{}</action>"#,
+        prop("action-label", "Gear"),
+        prop("description", " Landing gear toggle "),
+        prop("description", "Gear"),
+        prop("description", "  "),
+    );
+    let xml = format!(
+        r#"<profile app="Gobloon" version="1"><devices><device><device-id>{STICK}</device-id><device-name>Stick</device-name></device></devices>
+            <inputs>{inputs}</inputs><settings/><library>{library}</library><modes><mode>Default</mode></modes></profile>"#
+    );
+    let p = gob_gremlin::from_str(&xml).expect("profile");
+    let index = p.action_index();
+    assert_eq!(
+        binding_descriptions(&index, &p.inputs[0]),
+        ["Gear", "Landing gear toggle"]
+    );
+}

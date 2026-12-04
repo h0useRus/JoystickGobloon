@@ -85,6 +85,11 @@ pub struct GameView {
     search: String,
     /// The schematic's picked output: the next game action clicked gets it.
     picked: Option<GameOutput>,
+    /// The schematic's output worked on last (picked or just linked): when the search changes
+    /// its lane is scrolled back into view, as the lanes above it come and go.
+    focus: Option<GameOutput>,
+    /// The search changed: bring [`Self::focus`] back into view.
+    refocus: bool,
     /// The table's selected game action: a pressed control goes to it.
     chosen: Option<String>,
     /// The control looked up by pressing: the table lists only the actions using it.
@@ -145,6 +150,12 @@ pub struct Context<'a> {
 }
 
 impl GameView {
+    /// The page is not shown: the Controller tab lets go of its device pictures (they load
+    /// again when it is shown).
+    pub fn release_pictures(&mut self) {
+        self.device.release();
+    }
+
     fn send(&mut self, req: Request) {
         if let Some((tx, _)) = &self.worker {
             let _ = tx.send(req);
@@ -455,12 +466,17 @@ impl GameView {
                 self.tab = Tab::Device;
             }
             ui.add_space(style::SPACE_L);
-            ui.label(icon::MAGNIFYING_GLASS);
-            ui.add(
-                style::text_field(&mut self.search)
-                    .hint_text(i18n.tr("game-search"))
-                    .desired_width(220.0),
+            let search = style::search_field(
+                ui,
+                &mut self.search,
+                &i18n.tr("game-search"),
+                &i18n.tr("search-clear"),
+                220.0,
             );
+            // Only the schematic scrolls back to its output; it clears the flag once drawn.
+            if search.changed() && self.tab == Tab::Wiring {
+                self.refocus = true;
+            }
             ui.add_space(style::SPACE_M);
             // A pressed control goes to the table's selected action; with none it is looked up.
             let aim = if self.tab == Tab::List {

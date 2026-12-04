@@ -47,6 +47,36 @@ fn apps() -> Vec<AppEntry> {
 }
 
 #[test]
+fn only_a_program_with_its_own_profile_starts_one() {
+    let mut apps = apps();
+    let mut other = AppEntry::other();
+    other.profile = Some(PathBuf::from("other.xml"));
+    apps.push(other);
+    let started = starter(&program("ONE.exe"), &apps, OWN).map(|a| a.profile.clone());
+    assert_eq!(started, Some(Some(PathBuf::from("one.xml"))));
+    // "Any other program" switches a running profile, but never starts one.
+    assert!(starter(&program("browser.exe"), &apps, OWN).is_none());
+    assert!(starter(&program("radio.exe"), &apps, OWN).is_none());
+    assert!(starter(&program(OWN), &apps, OWN).is_none());
+}
+
+#[test]
+fn an_unseen_program_in_front_is_the_newest_with_a_profile() {
+    let keys: Vec<String> = apps()
+        .iter()
+        .filter(|a| a.profile.is_some())
+        .map(AppEntry::key)
+        .collect();
+    let hidden = |names: &[&str]| names.iter().map(|n| program(n)).collect::<Vec<_>>();
+    // Newest first: the game started by its launcher wins over the launcher.
+    let front = hidden_front(hidden(&["tray.exe", "TWO.EXE", "One.exe"]), &keys);
+    assert_eq!(front.map(|p| p.name), Some("TWO.EXE".to_string()));
+    // Programs without a profile (Wine's helpers, launchers) never count as in front.
+    assert!(hidden_front(hidden(&["tray.exe", "radio.exe"]), &keys).is_none());
+    assert!(hidden_front(Vec::new(), &keys).is_none());
+}
+
+#[test]
 fn a_program_kept_by_its_windows_path_matches_everywhere() {
     let apps = [app(r"C:\Games\Rally\Rally.EXE", Some("rally.xml"))];
     assert_eq!(apps[0].key(), "rally.exe");
@@ -174,6 +204,24 @@ fn a_failed_program_is_tried_again_when_it_comes_back() {
 }
 
 #[test]
+fn copies_of_a_program_choose_their_profile_by_path() {
+    let copy = |build: &str| format!("/Games/Sim/{build}/Bin64/Sim.exe");
+    let apps = [
+        app(&copy("LIVE"), Some("live.xml")),
+        app(&copy("TEST"), Some("test.xml")),
+    ];
+    let front = |build: &str| Program::new(1, PathBuf::from(copy(build)));
+    let mut switcher = Switcher::default();
+    let mut check = |build: &str| {
+        switcher
+            .check(Some(&front(build)), &apps, OWN)
+            .and_then(|a| a.profile.clone())
+    };
+    assert_eq!(check("TEST"), Some(PathBuf::from("test.xml")));
+    assert_eq!(check("LIVE"), Some(PathBuf::from("live.xml")));
+}
+
+#[test]
 fn controllers_of_the_profile_that_change() {
     let s = |id: &str, by: Option<&str>| Served {
         id: id.into(),
@@ -200,5 +248,30 @@ fn controllers_of_the_profile_that_change() {
             DeviceChange::Connected("Stick b".into()),
             DeviceChange::Replaced("Stick c".into()),
         ]
+    );
+}
+
+#[test]
+fn the_running_copy_of_a_program_chooses_its_own_profile() {
+    let apps = vec![
+        app("C:/Games/Live/Game.exe", Some("live.xml")),
+        app("C:/Games/Test/Game.exe", Some("test.xml")),
+    ];
+    let copy = |dir: &str| Program::new(1, PathBuf::from(format!("C:/Games/{dir}/Game.exe")));
+    let profile = |p: &Program| starter(p, &apps, OWN).and_then(|a| a.profile.clone());
+    assert_eq!(profile(&copy("Test")), Some(PathBuf::from("test.xml")));
+    assert_eq!(profile(&copy("Live")), Some(PathBuf::from("live.xml")));
+    // Another copy not listed: the first entry of its name.
+    assert_eq!(profile(&copy("Old")), Some(PathBuf::from("live.xml")));
+    // Switching between the copies applies each one's profile.
+    let mut switcher = Switcher::default();
+    let live = copy("Live");
+    let test = copy("Test");
+    assert!(switcher.check(Some(&live), &apps, OWN).is_some());
+    assert!(switcher.check(Some(&live), &apps, OWN).is_none());
+    let chosen = switcher.check(Some(&test), &apps, OWN);
+    assert_eq!(
+        chosen.map(|a| a.path.clone()),
+        Some(PathBuf::from("C:/Games/Test/Game.exe"))
     );
 }

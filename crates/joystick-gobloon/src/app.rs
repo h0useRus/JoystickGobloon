@@ -7,6 +7,7 @@ use crate::activation::{Activation, Job};
 use crate::apps_view::AppsView;
 use crate::devices_view::DevicesView;
 use crate::hidhide_view::HidHideView;
+use crate::platform::Process;
 use crate::profile_view::{LoadedProfile, important_warnings};
 use crate::settings::Settings;
 use crate::settings_view::{self, Change, SettingsTab};
@@ -85,19 +86,43 @@ pub struct JoystickGobloonApp {
     watcher: crate::program_switch::Watcher,
     /// The program in front, as the watcher last said.
     front: Option<crate::platform::Program>,
+    /// The watcher was on last frame: turned on again, its old reading of the front is dropped.
+    watching: bool,
+    /// Switching started and the watcher has not read the program in front yet: nothing
+    /// switches until it has.
+    front_stale: bool,
+    /// Settings changed on every frame of a drag (the accent picker): saved once this passes.
+    settings_save_at: Option<std::time::Instant>,
     /// This program's file name: it never chooses a profile.
     own_exe: String,
     autosave_writer: crate::autosave::Writer,
-    /// The program whose profile runs now by switching: (its key, its name, the profile file).
-    switched: Option<(String, String, String)>,
+    /// The program whose profile runs now by switching: (its Applications entry's path, its
+    /// name, the profile file); by path, as copies of one program may have profiles of their own.
+    switched: Option<(PathBuf, String, String)>,
     /// A profile switch by program handed to the engine, waiting for its result.
     pending_switch: Option<PendingSwitch>,
+    /// The program whose start activated the running profile: the profile stops when it and
+    /// the programs switched to after it have all ended (Settings > General).
+    started_by: Option<StartedBy>,
+    /// Processes that do not start a profile (again): one started already, or they ran when
+    /// the profile stopped.
+    no_start_pids: Vec<Process>,
+    /// When [`Self::stop_when_program_ends`] last looked whether the program still runs.
+    started_by_checked: std::time::Instant,
+    /// The program that ended and stopped the profile, for the status bar.
+    ended_program: Option<String>,
+    /// The process whose start waits for unsaved changes, said once in the status bar.
+    start_waits_told: Option<u32>,
+    /// Programs with a profile that ran when the profile was stopped, read off the GUI thread
+    /// ([`Self::hold_back_running_programs`]): they join [`Self::no_start_pids`].
+    held_back: Option<std::sync::mpsc::Receiver<Vec<Process>>>,
     /// Win+Alt+Z keep alive (Settings > General); `None` if its thread did not start.
     keep_alive: Option<crate::keep_alive::KeepAlive>,
     /// Activated with unsaved changes while programs have profiles: ask to save first.
     ask_switch_unsaved: bool,
-    /// The program whose waiting switch the user put off (no question again for it).
-    held_dismissed: Option<String>,
+    /// The program (its Applications entry's path) whose waiting switch the user put off (no
+    /// question again for it).
+    held_dismissed: Option<PathBuf>,
     /// Switching waits for unsaved changes (said once in the status bar).
     switch_paused: bool,
     device_baseline: Option<DeviceBaseline>,
@@ -130,6 +155,16 @@ pub struct JoystickGobloonApp {
     media: gob_engine::Media,
     leds: crate::leds::Leds,
     tray: Option<crate::tray::Tray>,
+    /// The system cannot show a tray icon (a library missing): Settings says so.
+    tray_missing: bool,
+    /// Voice commands and panels last handed to the activation ([`Self::set_services`]).
+    services: gob_engine::Services,
+    /// The page shown, whether the window was in the tray and whether the Game and Input viewer
+    /// pages had their own windows, last frame ([`Self::release_unseen`]).
+    shown: (Page, bool, bool, bool),
+    /// In the tray: when to look at the memory next, and how much was left after the last
+    /// trim (`None` before the first).
+    trim: Option<(std::time::Instant, Option<u64>)>,
     /// The window was shown from outside winit (tray, second start): sync it next frame.
     restored: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Started at logon with a tray icon: frames left in which the window is hidden again
@@ -175,6 +210,25 @@ struct DeviceBaseline {
     virtual_shape: Vec<String>,
     /// What the virtual devices lacked for the profile then.
     virtual_missing: usize,
+}
+
+/// A program's profile, opened for it.
+struct ProgramProfile {
+    path: PathBuf,
+    /// Its file name, for the status bar.
+    file: String,
+    /// It was the open profile already.
+    current: bool,
+}
+
+/// The program whose start activated the running profile.
+struct StartedBy {
+    app: crate::settings::AppEntry,
+    program: String,
+    file: String,
+    /// The program that started it and those switched to after it (process, name): the
+    /// profile runs while any of them does.
+    programs: Vec<(Process, String)>,
 }
 
 /// Why the profile stopped while switching by program ("What changed").
@@ -226,7 +280,7 @@ impl JoystickGobloonApp {
         i18n.set_language(&settings.language);
         // The UI language's own text (a Chinese, Korean or added language) decides the fonts.
         style::install_fonts(&cc.egui_ctx, style::has_cjk(&i18n.tr("language-name")));
-        style::apply(&cc.egui_ctx, settings.theme);
+        style::apply(&cc.egui_ctx, settings.theme, settings.accent);
         style::follow_system_theme(&cc.egui_ctx);
         // Double clicks (curve points, the hide button) follow the system's setting.
         let double_click = crate::platform::double_click_time().as_secs_f64();
@@ -309,6 +363,15 @@ impl JoystickGobloonApp {
             switcher: Default::default(),
             watcher: crate::program_switch::Watcher::start(cc.egui_ctx.clone()),
             front: None,
+            watching: false,
+            front_stale: false,
+            settings_save_at: None,
+            started_by: None,
+            no_start_pids: Vec::new(),
+            started_by_checked: std::time::Instant::now(),
+            ended_program: None,
+            start_waits_told: None,
+            held_back: None,
             own_exe: std::env::current_exe()
                 .ok()
                 .and_then(|e| e.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -341,6 +404,10 @@ impl JoystickGobloonApp {
             updater: Default::default(),
             update: None,
             tray: None,
+            tray_missing: crate::platform::tray_supported().is_err(),
+            services: Default::default(),
+            shown: (Page::Devices, false, false, false),
+            trim: None,
             restored: Default::default(),
             hide_frames: 0,
             main_window,
@@ -350,8 +417,7 @@ impl JoystickGobloonApp {
         };
         app.update_tray(&cc.egui_ctx);
         app.activation.set_led_defaults(app.settings.led_defaults());
-        app.activation
-            .set_voice(crate::voice::config(&app.settings));
+        app.set_services();
         app.calibrations = app.settings.calibrations();
         for ((device, slot), c) in &app.calibrations {
             app.input.set_calibration(device, *slot, Some(*c));
@@ -482,6 +548,92 @@ impl JoystickGobloonApp {
         app
     }
 
+    /// Hands voice commands and panels as set to the activation. Switched on or off while a
+    /// profile runs: it reloads, so voice-input and send-osc actions follow at once and the
+    /// speech model is freed; other changes wait for the next start (a reload releases what
+    /// the profile holds down).
+    fn set_services(&mut self) {
+        let services = gob_engine::Services {
+            voice: crate::voice::config(&self.settings),
+            osc: self.settings.osc_on,
+        };
+        let switched = (services.voice.is_some(), services.osc)
+            != (self.services.voice.is_some(), self.services.osc);
+        self.services = services.clone();
+        self.activation.set_services(services);
+        if switched && self.activation.is_active() {
+            self.activation.reload(Job::Edit, false);
+        }
+    }
+
+    /// Another page came up, or the window went to the tray: what the pages out of sight
+    /// loaded lets go of its memory, and loads again when they are shown. Only on the change,
+    /// so text that needs a released font loads it once and keeps it. A while after going to
+    /// the tray, the memory left unused goes back to the system, and again whenever it grew
+    /// there (a profile started from the tray, a speech model loaded after the first trim).
+    fn release_unseen(&mut self, ctx: &egui::Context) {
+        use std::time::Duration;
+        /// Long enough for the frames that free the released textures and fonts.
+        const TRIM_AFTER: Duration = Duration::from_secs(3);
+        /// How often the memory is looked at in the tray: one frame, a cheap system call.
+        const TRIM_EVERY: Duration = Duration::from_secs(30);
+        /// Growth since the last trim that trims again.
+        const TRIM_GROWTH: u64 = 24 << 20;
+        let in_tray = self.main_window.is_some_and(crate::platform::in_tray);
+        let now = std::time::Instant::now();
+        if let Some((at, floor)) = self.trim {
+            if !in_tray {
+                self.trim = None;
+            } else if now >= at {
+                let memory = || crate::platform::usage().map(|u| u.memory);
+                let mut after = floor;
+                // Where the memory cannot be read, every time.
+                let grown = memory().is_none_or(|m| floor.is_none_or(|f| m > f + TRIM_GROWTH));
+                if grown {
+                    crate::platform::trim_memory();
+                    after = memory();
+                }
+                self.trim = Some((now + TRIM_EVERY, after));
+                ctx.request_repaint_after(TRIM_EVERY);
+            } else {
+                ctx.request_repaint_after(at - now);
+            }
+        }
+        // A detached page's window closing counts too: that page is then out of sight.
+        let shown = (self.page, in_tray, self.game_window, self.viewer_window);
+        if shown == self.shown {
+            return;
+        }
+        if in_tray && !self.shown.1 {
+            self.trim = Some((now + TRIM_AFTER, None));
+            ctx.request_repaint_after(TRIM_AFTER);
+        }
+        self.shown = shown;
+        let away = |page: Page, own_window: bool| in_tray || (self.page != page && !own_window);
+        // The language list of Settings asked for the Chinese and Korean fonts. Kept while the
+        // language, the profile or a device name needs them: those are noted only when they
+        // load, so their text would lose its glyphs.
+        if away(Page::Settings, false) {
+            let keep = style::has_cjk(&self.i18n.tr("language-name"))
+                || self.profile.as_ref().is_some_and(|p| {
+                    style::has_cjk(&p.file_name())
+                        || style::has_cjk(&gob_gremlin::to_string(&p.profile))
+                })
+                || self
+                    .input
+                    .devices()
+                    .iter()
+                    .any(|d| style::has_cjk(&d.info.name));
+            style::release_cjk(ctx, keep);
+        }
+        if away(Page::Game, self.game_window) {
+            self.game_view.release_pictures();
+        }
+        if away(Page::Viewer, self.viewer_window) {
+            self.viewer_view.release_pictures();
+        }
+    }
+
     /// Creates or drops the tray icon to match the settings.
     fn update_tray(&mut self, ctx: &egui::Context) {
         match (
@@ -597,18 +749,45 @@ impl JoystickGobloonApp {
     /// Switching profiles by program, every frame: follows the program in front while a
     /// profile runs. Unsaved changes pause it; the program in front then counts once they are
     /// saved or discarded.
-    fn switch_by_program(&mut self) {
-        let wanted = self.switching
-            && self.activation.is_active()
-            && self.apps_view.apps().iter().any(|a| a.profile.is_some());
-        self.watcher.set_enabled(wanted);
+    fn switch_by_program(&mut self, ctx: &egui::Context) {
+        let any_profile = self.apps_view.apps().iter().any(|a| a.profile.is_some());
+        let active = self.activation.is_active();
+        let wanted = self.switching && active && any_profile;
+        // With no profile active, the program in front may start one.
+        let may_start = self.settings.program_starts_profile && !active && any_profile;
+        let watch = wanted || may_start;
+        if watch && !self.watching {
+            // What it read before it was off is old: nothing counts until it reads again.
+            let _ = self.watcher.changed();
+            self.watcher.refresh();
+            self.front_stale = true;
+        }
+        self.watching = watch;
+        self.watcher.set_enabled(watch);
+        // Not in the frame the profile stopped: `logic` first holds back what runs then.
+        let may_start = may_start && !self.was_active;
+        if wanted || may_start {
+            self.watcher.set_programs(self.apps_view.apps());
+            // Any of its windows (detached pages too) in front is Joystick Gobloon itself.
+            let focused = ctx.input(|i| i.raw.viewports.values().any(|v| v.focused == Some(true)));
+            self.watcher.set_own_focused(focused);
+        }
         if let Some(front) = self.watcher.changed() {
             self.front = front;
+            self.front_stale = false;
             self.switcher.front_changed();
+        }
+        self.stop_when_program_ends(ctx);
+        self.take_held_back();
+        if may_start {
+            self.start_by_program();
         }
         if !wanted {
             self.switch_paused = false;
             self.switched = None;
+            return;
+        }
+        if self.front_stale {
             return;
         }
         let dirty = self.profile.as_ref().is_some_and(|p| p.dirty);
@@ -636,24 +815,17 @@ impl JoystickGobloonApp {
             .front
             .as_ref()
             .map_or_else(|| self.i18n.tr("apps-other"), |p| p.name.clone());
-        let file = path.file_name().map_or_else(
-            || path.display().to_string(),
-            |n| n.to_string_lossy().into_owned(),
-        );
         let previous = self.profile.as_ref().and_then(|p| p.path.clone());
         let previous_mode = self.activation.start_mode();
-        let current = previous.as_ref() == Some(&path);
-        if !current && !self.open_profile(path.clone(), OpenAs::Program) {
+        let Some(ProgramProfile {
+            path,
+            file,
+            current,
+        }) = self.open_program_profile(&app, &path, &program, "status-switch-failed")
+        else {
             self.switcher.failed(&app);
-            self.status = self.i18n.trf(
-                "status-switch-failed",
-                &[("program", program.into()), ("file", file.into())],
-            );
             return;
-        }
-        self.activation.set_start_mode(app.mode.clone());
-        self.sync_activation();
-        self.vjoy_view.release();
+        };
         self.activation.reload(Job::Switch, true);
         self.pending_switch = Some(PendingSwitch {
             app,
@@ -664,6 +836,215 @@ impl JoystickGobloonApp {
             previous_mode,
             current,
         });
+    }
+
+    /// Opens `app`'s profile (`path`) for `program`, unless it is the open one, and readies the
+    /// activation for it in the app's mode. `None` when it does not load, said in the status
+    /// bar with `failed` (a text with `program` and `file`).
+    fn open_program_profile(
+        &mut self,
+        app: &crate::settings::AppEntry,
+        path: &Path,
+        program: &str,
+        failed: &str,
+    ) -> Option<ProgramProfile> {
+        let file = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let current = self.profile.as_ref().and_then(|p| p.path.as_deref()) == Some(path);
+        if !current && !self.open_profile(path.to_path_buf(), OpenAs::Program) {
+            self.status = self.i18n.trf(
+                failed,
+                &[
+                    ("program", program.to_string().into()),
+                    ("file", file.into()),
+                ],
+            );
+            return None;
+        }
+        self.activation.set_start_mode(app.mode.clone());
+        self.sync_activation();
+        // The vJoy tester must not hold a device the profile needs.
+        self.vjoy_view.release();
+        Some(ProgramProfile {
+            path: path.to_path_buf(),
+            file,
+            current,
+        })
+    }
+
+    /// No profile runs and a program with a profile is in front (it started): its profile
+    /// opens and runs in its starting mode, until the program ends.
+    fn start_by_program(&mut self) {
+        let Some(front) = self.front.clone() else {
+            return;
+        };
+        if self.front_stale || self.pending.is_some() || self.is_held_back(front.pid) {
+            return;
+        }
+        let Some(app) =
+            crate::program_switch::starter(&front, self.apps_view.apps(), &self.own_exe).cloned()
+        else {
+            return;
+        };
+        let Some(path) = app.profile.clone() else {
+            return;
+        };
+        let (pid, program) = (front.pid, front.name);
+        // Opening the program's profile would close the unsaved changes: wait for them.
+        if self.profile.as_ref().is_some_and(|p| p.dirty) {
+            if self.start_waits_told != Some(pid) {
+                self.start_waits_told = Some(pid);
+                self.status = self.i18n.trf(
+                    "status-program-start-unsaved",
+                    &[("program", program.into())],
+                );
+            }
+            return;
+        }
+        // The watcher reads the program in front once a second: it may have ended meanwhile
+        // (it just stopped the profile it started).
+        if !crate::platform::process_running(pid) {
+            return;
+        }
+        // Once per process: a failed start or a stop by hand is not tried again.
+        let process = Process::of(pid);
+        self.no_start_pids.push(process);
+        let Some(ProgramProfile { path, file, .. }) =
+            self.open_program_profile(&app, &path, &program, "status-program-start-failed")
+        else {
+            return;
+        };
+        log::info!(
+            "{program} started (pid {pid}): activating {}",
+            path.display()
+        );
+        self.started_by = Some(StartedBy {
+            app,
+            programs: vec![(process, program.clone())],
+            program,
+            file,
+        });
+        self.activation.start(Job::Program);
+    }
+
+    /// The programs that started the running profile (the one that started it and those
+    /// switched to after it) have all ended: the profile stops. Looks once a second (also while
+    /// the window is in the tray). Turning the setting off keeps the profile running.
+    fn stop_when_program_ends(&mut self, ctx: &egui::Context) {
+        if !self.settings.program_starts_profile {
+            self.started_by = None;
+        }
+        let Some(started) = &mut self.started_by else {
+            return;
+        };
+        let second = std::time::Duration::from_secs(1);
+        ctx.request_repaint_after(second);
+        if self.started_by_checked.elapsed() < second {
+            return;
+        }
+        self.started_by_checked = std::time::Instant::now();
+        let mut ended = None;
+        started.programs.retain(|(process, name)| {
+            let running = process.running();
+            if !running {
+                ended = Some((process.pid, name.clone()));
+            }
+            running
+        });
+        let Some((pid, program)) = ended.filter(|_| started.programs.is_empty()) else {
+            return;
+        };
+        log::info!("{program} ended (pid {pid}): profile stopped");
+        self.ended_program = Some(program);
+        // The stop itself (and what it resets) follows in `logic`, as for a stop by hand.
+        self.activation.stop();
+    }
+
+    /// The profile stopped. By hand (or its devices changed): the programs with a profile
+    /// running now do not start it again until they are started anew. Because its programs
+    /// ended: nothing more is held back, so another game running may start its own.
+    fn hold_back_running_programs(&mut self) {
+        let started = self.started_by.take();
+        self.no_start_pids.retain(Process::running);
+        if self.ended_program.is_some() {
+            return;
+        }
+        let mut held: Vec<Process> = self.front.iter().map(|p| Process::of(p.pid)).collect();
+        held.extend(
+            started
+                .iter()
+                .flat_map(|s| s.programs.iter().map(|(process, _)| *process)),
+        );
+        for process in held {
+            if !self.no_start_pids.contains(&process) {
+                self.no_start_pids.push(process);
+            }
+        }
+        // The other running programs: listing them may take a while, so off this thread. Not
+        // needed while no program may start a profile.
+        let starts = self.settings.program_starts_profile
+            && self
+                .apps_view
+                .apps()
+                .iter()
+                .any(|a| !a.is_other() && a.profile.is_some());
+        if !starts {
+            self.held_back = None;
+            return;
+        }
+        let apps = self.apps_view.apps().to_vec();
+        let own = self.own_exe.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.held_back = Some(rx);
+        let spawned = std::thread::Builder::new()
+            .name("held-back-programs".into())
+            .spawn(move || {
+                let pids = crate::platform::running_programs()
+                    .into_iter()
+                    .chain(crate::platform::hidden_programs())
+                    .filter(|p| crate::program_switch::starter(p, &apps, &own).is_some())
+                    .map(|p| Process::of(p.pid))
+                    .collect();
+                let _ = tx.send(pids);
+            });
+        if let Err(e) = spawned {
+            log::warn!("listing the running programs after a stop: {e}");
+            self.held_back = None;
+        }
+    }
+
+    /// Whether process `pid` may not start a profile ([`Self::no_start_pids`]); an ended
+    /// process held back leaves the list, so a later one given its id is not held back.
+    fn is_held_back(&mut self, pid: u32) -> bool {
+        let Some(at) = self.no_start_pids.iter().position(|p| p.pid == pid) else {
+            return false;
+        };
+        if self.no_start_pids[at].is(pid) {
+            return true;
+        }
+        self.no_start_pids.remove(at);
+        false
+    }
+
+    /// The programs [`Self::hold_back_running_programs`] listed, once they are in.
+    fn take_held_back(&mut self) {
+        let Some(rx) = &self.held_back else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(processes) => {
+                for process in processes {
+                    if !self.no_start_pids.contains(&process) {
+                        self.no_start_pids.push(process);
+                    }
+                }
+                self.held_back = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.held_back = None,
+        }
     }
 
     /// The engine took the profile of the program in front, or kept the old one.
@@ -682,8 +1063,20 @@ impl JoystickGobloonApp {
         };
         match result {
             Ok(()) => {
+                // A profile a program started runs on while the program switched to does
+                // too: it stops once all of them have ended.
+                if let Some(started) = &mut self.started_by
+                    && !app.is_other()
+                    && let Some(front) = &self.front
+                    && crate::settings::program_key(&front.name) == app.key()
+                    && !started.programs.iter().any(|(p, _)| p.is(front.pid))
+                {
+                    started
+                        .programs
+                        .push((Process::of(front.pid), program.clone()));
+                }
                 self.switcher.applied(&app);
-                self.switched = Some((app.key(), program.clone(), file.clone()));
+                self.switched = Some((app.path.clone(), program.clone(), file.clone()));
                 self.held_dismissed = None;
                 self.device_baseline = self.device_snapshot();
                 log::info!("{program} in front: {} runs", path.display());
@@ -721,6 +1114,23 @@ impl JoystickGobloonApp {
         while let Some(done) = self.activation.take_done() {
             match (done.job, done.result) {
                 (Job::Switch, result) => self.switch_done(result),
+                (Job::Program, Ok(())) => {
+                    if let Some(s) = &self.started_by {
+                        self.status = self.i18n.trf(
+                            "status-program-started",
+                            &[
+                                ("program", s.program.clone().into()),
+                                ("file", s.file.clone().into()),
+                            ],
+                        );
+                    }
+                }
+                (Job::Program, Err(e)) => {
+                    self.started_by = None;
+                    log::error!("starting the profile of a program: {e}");
+                    let text = self.i18n.trf("activate-error", &[("error", e.into())]);
+                    self.error(text);
+                }
                 (_, Ok(())) => self.status = self.i18n.tr("status-active"),
                 // A reload that failed because the profile was stopped meanwhile.
                 (Job::Edit, Err(_)) if !self.activation.is_active() => {}
@@ -831,6 +1241,9 @@ impl JoystickGobloonApp {
         self.activation.stop();
         self.switching = false;
         self.was_active = false;
+        // As for a stop by hand: the game that started it must not start it again at once.
+        self.ended_program = None;
+        self.hold_back_running_programs();
         self.device_baseline = None;
         self.status = self.i18n.tr("status-switch-stopped");
         self.stopped = Some(Stopped {
@@ -914,7 +1327,7 @@ impl JoystickGobloonApp {
                     self.switching = false;
                     self.status = self.i18n.tr("status-switch-off");
                 }
-                Some(_) => self.held_dismissed = Some(app.key()),
+                Some(_) => self.held_dismissed = Some(app.path.clone()),
                 None => {}
             }
         }
@@ -923,13 +1336,14 @@ impl JoystickGobloonApp {
     /// The program whose profile waits for unsaved changes, unless the user put it off.
     fn held_switch(&self) -> Option<crate::settings::AppEntry> {
         if !(self.switching && self.activation.is_active())
+            || self.front_stale
             || !self.profile.as_ref().is_some_and(|p| p.dirty)
         {
             return None;
         }
         self.switcher
             .due(self.front.as_ref(), self.apps_view.apps(), &self.own_exe)
-            .filter(|a| self.held_dismissed.as_ref() != Some(&a.key()))
+            .filter(|a| self.held_dismissed.as_ref() != Some(&a.path))
             .cloned()
     }
 
@@ -938,7 +1352,11 @@ impl JoystickGobloonApp {
         self.switching = true;
         self.switcher.reset();
         self.held_dismissed = None;
-        self.front = crate::platform::foreground_program();
+        // The watcher reads the program in front off this thread, within a second: until
+        // then nothing switches. A reading from before does not count.
+        let _ = self.watcher.changed();
+        self.watcher.refresh();
+        self.front_stale = true;
         self.device_baseline = self.device_snapshot();
     }
 
@@ -1741,37 +2159,104 @@ impl JoystickGobloonApp {
         }
     }
 
+    /// The rail's pages: page, icon (empty: drawn, the Game page), short label, tooltip.
+    const NAV_PAGES: [(Page, &'static str, &'static str, &'static str); 8] = [
+        (
+            Page::Devices,
+            icon::JOYSTICK,
+            "nav-label-devices",
+            "nav-devices",
+        ),
+        (Page::Apps, icon::APP_WINDOW, "nav-label-apps", "nav-apps"),
+        (
+            Page::VJoy,
+            icon::GAME_CONTROLLER,
+            "nav-label-vjoy",
+            "nav-vjoy",
+        ),
+        (
+            Page::Viewer,
+            icon::CHART_LINE,
+            "nav-label-viewer",
+            "nav-viewer",
+        ),
+        (
+            Page::Calibration,
+            icon::CROSSHAIR_SIMPLE,
+            "nav-label-calibration",
+            "nav-calibration",
+        ),
+        (
+            Page::Scripts,
+            icon::CODE,
+            "nav-label-scripts",
+            "nav-scripts",
+        ),
+        (Page::Game, "", "nav-label-game", "nav-game"),
+        (
+            Page::Settings,
+            icon::GEAR_SIX,
+            "nav-label-settings",
+            "nav-settings",
+        ),
+    ];
+
+    /// The rail's width: its icons, and with labels on the widest label beside them.
+    fn nav_width(&self, ui: &egui::Ui) -> f32 {
+        let inner = if self.settings.nav_labels {
+            let labels: Vec<String> = Self::NAV_PAGES
+                .iter()
+                .map(|(_, _, label, _)| self.i18n.tr(label))
+                .collect();
+            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+            style::nav_width(ui, &labels)
+        } else {
+            style::NAV_ICON_COLUMN
+        };
+        // The panel's margins, 8 on each side.
+        inner + 16.0
+    }
+
     fn nav_rail(&mut self, ui: &mut egui::Ui) {
-        ui.vertical_centered(|ui| {
-            // The logo is in the window title bar; the rail starts with the pages.
+        let open = self.settings.nav_labels;
+        let item = |this: &mut Self,
+                    ui: &mut egui::Ui,
+                    (page, glyph, label, tip): (Page, &str, &str, &str)| {
+            // Collapsed, the tooltip says more than the one-word label.
+            let label = this.i18n.tr(if open { label } else { tip });
+            let selected = this.page == page;
+            let response = if glyph.is_empty() {
+                // The Game page has its own drawn icon: the icon font has none like it.
+                style::game_nav_item(ui, selected, &label, open)
+            } else {
+                style::nav_item(ui, selected, glyph, &label, open)
+            };
+            let more = this.i18n.tr(tip);
+            let response = if open && more != label {
+                response.on_hover_text(more)
+            } else {
+                response
+            };
+            if response.clicked() {
+                this.page = page;
+            }
+        };
+        let (top, settings) = Self::NAV_PAGES.split_at(Self::NAV_PAGES.len() - 1);
+        // The logo is in the window title bar; the rail starts with the pages.
+        ui.add_space(8.0);
+        for &entry in top {
+            item(self, ui, entry);
+        }
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.add_space(8.0);
-            for (page, glyph, key) in [
-                (Page::Devices, icon::JOYSTICK, "nav-devices"),
-                (Page::Apps, icon::APP_WINDOW, "nav-apps"),
-                (Page::VJoy, icon::GAME_CONTROLLER, "nav-vjoy"),
-                (Page::Viewer, icon::CHART_LINE, "nav-viewer"),
-                (Page::Calibration, icon::CROSSHAIR_SIMPLE, "nav-calibration"),
-                (Page::Scripts, icon::CODE, "nav-scripts"),
-            ] {
-                if style::nav_toggle(ui, self.page == page, glyph, &self.i18n.tr(key)).clicked() {
-                    self.page = page;
-                }
+            let tip = self
+                .i18n
+                .tr(if open { "nav-collapse" } else { "nav-expand" });
+            if style::nav_expander(ui, open, &tip).clicked() {
+                self.settings.nav_labels = !open;
+                self.settings.save();
             }
-            // The Game page has its own drawn icon: the icon font has none like it.
-            if style::game_nav_toggle(ui, self.page == Page::Game, &self.i18n.tr("nav-game"))
-                .clicked()
-            {
-                self.page = Page::Game;
-            }
-        });
-        ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
-            ui.add_space(8.0);
-            let selected = self.page == Page::Settings;
-            if style::nav_toggle(ui, selected, icon::GEAR_SIX, &self.i18n.tr("nav-settings"))
-                .clicked()
-            {
-                self.page = Page::Settings;
-            }
+            item(self, ui, settings[0]);
         });
     }
 
@@ -1862,91 +2347,128 @@ impl JoystickGobloonApp {
         }
     }
 
-    /// Main toolbar: always shown, above every page.
+    /// Main toolbar: always shown, above every page. On the left the actions of the page shown,
+    /// on the right what every page has: device hiding and activating the profile.
     fn toolbar(&mut self, ui: &mut egui::Ui) {
+        style::set_toolbar_labels(ui.ctx(), self.settings.toolbar_labels);
         let loaded = self.profile.is_some();
-        let row = Vec2::new(ui.available_width(), 44.0);
+        let row = Vec2::new(ui.available_width(), style::toolbar_height(ui.ctx()) + 8.0);
         ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
-            if style::toolbar_button(ui, true, icon::MAGIC_WAND, &self.i18n.tr("wizard-open"))
-                .clicked()
-            {
-                self.request(Pending::Wizard, ui.ctx());
+            match self.page {
+                Page::Devices => self.profile_tools(ui),
+                Page::Apps => self.apps_view.toolbar(ui, &self.i18n, &self.settings),
+                Page::VJoy => {
+                    let locked = self.activation.is_active();
+                    self.vjoy_view.toolbar(ui, &self.i18n, locked);
+                }
+                // In its own window the viewer keeps its buttons there.
+                Page::Viewer if !self.viewer_window => self.viewer_view.toolbar(ui, &self.i18n),
+                Page::Scripts => {
+                    if let Some(p) = &self.profile {
+                        let mut ops = Vec::new();
+                        self.scripts_view
+                            .toolbar(ui, &self.i18n, &p.profile, &mut ops);
+                        self.apply_ops(ops);
+                    }
+                }
+                // Calibration has nothing to add or remove; the Game page and the viewer keep
+                // their buttons with them, as both can move into their own window.
+                Page::Viewer | Page::Calibration | Page::Game | Page::Settings => {}
             }
-            if style::toolbar_button(ui, true, icon::FILE_PLUS, &self.i18n.tr("action-new"))
-                .clicked()
-            {
-                self.request(Pending::New, ui.ctx());
-            }
-            if style::toolbar_button(ui, true, icon::FOLDER_OPEN, &self.i18n.tr("action-open"))
-                .clicked()
-            {
-                self.request(Pending::Open, ui.ctx());
-            }
-            let dirty = self.profile.as_ref().is_some_and(|p| p.dirty);
-            let save = if dirty {
-                icon::FLOPPY_DISK_BACK
-            } else {
-                icon::FLOPPY_DISK
-            };
-            if style::toolbar_button(ui, loaded, save, &self.i18n.tr("action-save")).clicked() {
-                self.save();
-            }
-            if style::toolbar_button(
-                ui,
-                loaded,
-                icon::FILE_ARROW_DOWN,
-                &self.i18n.tr("action-save-as"),
-            )
-            .clicked()
-            {
-                self.save_as();
-            }
-            ui.separator();
-            let (can_undo, can_redo) = self
-                .profile
-                .as_ref()
-                .map_or((false, false), |p| (p.can_undo(), p.can_redo()));
-            if style::toolbar_button(
-                ui,
-                can_undo,
-                icon::ARROW_COUNTER_CLOCKWISE,
-                &self.i18n.tr("action-undo"),
-            )
-            .clicked()
-            {
-                self.history(true);
-            }
-            if style::toolbar_button(
-                ui,
-                can_redo,
-                icon::ARROW_CLOCKWISE,
-                &self.i18n.tr("action-redo"),
-            )
-            .clicked()
-            {
-                self.history(false);
-            }
-            ui.separator();
-            // Device hiding configuration (its own window); on/off is in the status bar.
-            let open = self.hidhide_window;
-            let tip = self.i18n.tr("nav-hidhide");
-            if style::toolbar_toggle(ui, open, icon::EYE_SLASH, &tip).clicked() {
-                self.hidhide_window = !open;
-            }
-            ui.separator();
-            let active = self.activation.is_active();
-            let (glyph, tip) = if active {
-                (icon::STOP, "action-deactivate")
-            } else {
-                (icon::PLAY, "action-activate")
-            };
-            let toggle = ui.add_enabled_ui(loaded, |ui| {
-                style::toolbar_toggle(ui, active, glyph, &self.i18n.tr(tip))
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let active = self.activation.is_active();
+                let (glyph, label, tip) = if active {
+                    (icon::STOP, "tb-stop", "action-deactivate")
+                } else {
+                    (icon::PLAY, "tb-activate", "action-activate")
+                };
+                let (label, tip) = (self.i18n.tr(label), self.i18n.tr(tip));
+                let toggle = style::ToolbarItem::new(glyph, &label, &tip)
+                    .enabled(loaded)
+                    .selected(active)
+                    .show(ui);
+                if toggle.clicked() {
+                    self.toggle_runner(ui.ctx());
+                }
+                ui.separator();
+                // Device hiding configuration (its own window); on/off is in the status bar.
+                let open = self.hidhide_window;
+                let (label, tip) = (self.i18n.tr("tb-hiding"), self.i18n.tr("nav-hidhide"));
+                if style::ToolbarItem::new(icon::EYE_SLASH, &label, &tip)
+                    .selected(open)
+                    .show(ui)
+                    .clicked()
+                {
+                    self.hidhide_window = !open;
+                }
             });
-            if toggle.inner.clicked() {
-                self.toggle_runner(ui.ctx());
-            }
         });
+    }
+
+    /// One toolbar button: `label` (a short name, under the icon when labels are on) and `tip`
+    /// are i18n keys.
+    fn tool(&self, ui: &mut egui::Ui, enabled: bool, glyph: &str, label: &str, tip: &str) -> bool {
+        let (label, tip) = (self.i18n.tr(label), self.i18n.tr(tip));
+        style::ToolbarItem::new(glyph, &label, &tip)
+            .enabled(enabled)
+            .show(ui)
+            .clicked()
+    }
+
+    /// The Profile page's toolbar buttons: the new profile wizard, new, open, save, save as,
+    /// undo and redo.
+    fn profile_tools(&mut self, ui: &mut egui::Ui) {
+        let loaded = self.profile.is_some();
+        if self.tool(ui, true, icon::MAGIC_WAND, "tb-wizard", "wizard-open") {
+            self.request(Pending::Wizard, ui.ctx());
+        }
+        if self.tool(ui, true, icon::FILE_PLUS, "tb-new", "action-new") {
+            self.request(Pending::New, ui.ctx());
+        }
+        if self.tool(ui, true, icon::FOLDER_OPEN, "tb-open", "action-open") {
+            self.request(Pending::Open, ui.ctx());
+        }
+        let dirty = self.profile.as_ref().is_some_and(|p| p.dirty);
+        let save = if dirty {
+            icon::FLOPPY_DISK_BACK
+        } else {
+            icon::FLOPPY_DISK
+        };
+        if self.tool(ui, loaded, save, "tb-save", "action-save") {
+            self.save();
+        }
+        if self.tool(
+            ui,
+            loaded,
+            icon::FILE_ARROW_DOWN,
+            "tb-save-as",
+            "action-save-as",
+        ) {
+            self.save_as();
+        }
+        ui.separator();
+        let (can_undo, can_redo) = self
+            .profile
+            .as_ref()
+            .map_or((false, false), |p| (p.can_undo(), p.can_redo()));
+        if self.tool(
+            ui,
+            can_undo,
+            icon::ARROW_COUNTER_CLOCKWISE,
+            "tb-undo",
+            "action-undo",
+        ) {
+            self.history(true);
+        }
+        if self.tool(
+            ui,
+            can_redo,
+            icon::ARROW_CLOCKWISE,
+            "tb-redo",
+            "action-redo",
+        ) {
+            self.history(false);
+        }
     }
 
     /// Keeps the main window's size and maximized state in the settings for the next start;
@@ -2114,6 +2636,8 @@ impl JoystickGobloonApp {
             .map(|d| d.info.guid.clone())
             .collect();
         self.devices_view.experimental = self.settings.experimental;
+        self.devices_view.voice_on = self.settings.voice_on;
+        self.devices_view.osc_on = self.settings.osc_on;
         self.devices_view.monotonic_curves = self.settings.monotonic_curves;
         self.devices_view.curve_right_click_invert = self.settings.curve_right_click_invert;
         if self.devices_view.curve_presets != self.settings.curve_presets {
@@ -2266,7 +2790,16 @@ impl JoystickGobloonApp {
         match change {
             Change::Theme(theme) => {
                 self.settings.theme = theme;
-                style::apply(ctx, theme);
+                style::apply(ctx, theme, self.settings.accent);
+            }
+            Change::Accent(accent) => {
+                self.settings.accent = accent;
+                style::apply(ctx, self.settings.theme, accent);
+                // Dragging in the picker changes it every frame: save once it rests.
+                const REST: std::time::Duration = std::time::Duration::from_millis(500);
+                self.settings_save_at = Some(std::time::Instant::now() + REST);
+                ctx.request_repaint_after(REST);
+                return;
             }
             Change::Tray => self.update_tray(ctx),
             Change::Autostart(on) => {
@@ -2282,8 +2815,7 @@ impl JoystickGobloonApp {
                 self.settings.language = self.i18n.language().to_string();
                 self.status = self.i18n.tr("status-ready");
                 // Voice commands use the speech model of the language.
-                self.activation
-                    .set_voice(crate::voice::config(&self.settings));
+                self.set_services();
             }
             Change::PreviewLeds { device, leds } => {
                 let leds = leds
@@ -2296,10 +2828,7 @@ impl JoystickGobloonApp {
                 self.activation
                     .set_led_defaults(self.settings.led_defaults());
             }
-            Change::Voice => {
-                self.activation
-                    .set_voice(crate::voice::config(&self.settings));
-            }
+            Change::Voice | Change::Panels => self.set_services(),
             Change::Overlay => {}
         }
         self.settings.save();
@@ -2320,6 +2849,9 @@ impl eframe::App for JoystickGobloonApp {
     /// stopped ([`gob_engine::wait_stopped`]).
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.activation.stop();
+        if self.settings_save_at.take().is_some() {
+            self.settings.save();
+        }
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -2327,6 +2859,7 @@ impl eframe::App for JoystickGobloonApp {
             self.settings.update_channel == crate::settings::UpdateChannel::Alpha,
         );
         self.sync_activation();
+        self.release_unseen(ctx);
         // Placing the overlay ends when its tab is not shown: another page, or the window
         // hidden or minimized (otherwise it would stay on screen catching clicks).
         let minimized = ctx.input(|i| i.viewport().minimized).unwrap_or(false);
@@ -2362,8 +2895,17 @@ impl eframe::App for JoystickGobloonApp {
             self.settings.overlay_pos = Some(pos);
             self.settings.save();
         }
+        if let Some(at) = self.settings_save_at {
+            let now = std::time::Instant::now();
+            if now >= at {
+                self.settings_save_at = None;
+                self.settings.save();
+            } else {
+                ctx.request_repaint_after(at - now);
+            }
+        }
         self.watch_scripts();
-        self.switch_by_program();
+        self.switch_by_program(ctx);
         // Started or stopped from the tray menu (maybe while the window was hidden).
         let active = self.activation.is_active();
         if active != self.was_active {
@@ -2379,17 +2921,30 @@ impl eframe::App for JoystickGobloonApp {
                 } else {
                     self.start_switching();
                 }
+                // Started by a program: its profile runs already, switching goes on from it.
+                if let Some(s) = &self.started_by {
+                    self.switcher.applied(&s.app);
+                    self.switched = Some((s.app.path.clone(), s.program.clone(), s.file.clone()));
+                }
             } else {
+                // Stopped (by hand, the start failed, or its program ended): the programs
+                // running now do not start it again.
+                self.hold_back_running_programs();
                 self.ask_switch_unsaved = false;
                 // A program's mode was for that run only.
                 self.activation.set_start_mode(None);
             }
             self.was_active = active;
-            self.status = self.i18n.tr(if active {
-                "status-active"
-            } else {
-                "status-stopped"
-            });
+            self.status = match self.ended_program.take() {
+                Some(program) if !active => self
+                    .i18n
+                    .trf("status-program-ended", &[("program", program.into())]),
+                _ => self.i18n.tr(if active {
+                    "status-active"
+                } else {
+                    "status-stopped"
+                }),
+            };
         }
         self.watch_devices();
         if let Some(ok) = self.vjoy_view.poll(&self.i18n)
@@ -2525,9 +3080,15 @@ impl eframe::App for JoystickGobloonApp {
             );
             let redo_y = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Y);
             // Check the longer shortcut first: Ctrl+Shift+Z also matches Ctrl+Z.
+            // On the viewer while a picture is mapped, they undo the mapping.
+            let mapping = |this: &mut Self, back: bool| {
+                this.page == Page::Viewer && !this.viewer_window && this.viewer_view.history(back)
+            };
             if ctx.input_mut(|i| i.consume_shortcut(&redo) || i.consume_shortcut(&redo_y)) {
-                self.history(false);
-            } else if ctx.input_mut(|i| i.consume_shortcut(&undo)) {
+                if !mapping(self, false) {
+                    self.history(false);
+                }
+            } else if ctx.input_mut(|i| i.consume_shortcut(&undo)) && !mapping(self, true) {
                 self.history(true);
             }
         }
@@ -2603,9 +3164,10 @@ impl eframe::App for JoystickGobloonApp {
         if self.main_window.is_some_and(crate::platform::in_tray) {
             return;
         }
+        let nav_width = self.nav_width(root);
         egui::Panel::left("nav")
             .resizable(false)
-            .exact_size(60.0)
+            .exact_size(nav_width)
             .show(root, |ui| self.nav_rail(ui));
         let margin = egui::Margin {
             left: 16,
@@ -2663,7 +3225,7 @@ impl eframe::App for JoystickGobloonApp {
                     );
                     ui.label(RichText::new(format!("{}  {mode}", icon::STACK)).size(12.0))
                         .on_hover_text(self.i18n.tr("label-mode"));
-                    if let Some(voice) = &status.voice {
+                    if let Some(voice) = status.voice.as_ref().filter(|_| self.settings.voice_on) {
                         ui.separator();
                         crate::voice_view::status_icon(ui, &self.i18n, voice);
                     }
@@ -2727,7 +3289,7 @@ impl eframe::App for JoystickGobloonApp {
             .show(root, |ui| match self.page {
                 Page::Devices => self.devices_page(ui),
                 Page::Apps => {
-                    let running = self.switched.as_ref().map(|(key, _, _)| key.as_str());
+                    let running = self.switched.as_ref().map(|(path, _, _)| path.as_path());
                     let current = self.profile.as_ref().and_then(|p| p.path.as_deref());
                     self.apps_view
                         .show(ui, &self.i18n, &self.settings, running, current);
@@ -2883,6 +3445,7 @@ impl eframe::App for JoystickGobloonApp {
                             voice: &mut self.voice_panel,
                             overlay: &mut self.overlay,
                             osc: self.input.osc_status(),
+                            tray_missing: self.tray_missing,
                         },
                     );
                     if let Some(change) = change {

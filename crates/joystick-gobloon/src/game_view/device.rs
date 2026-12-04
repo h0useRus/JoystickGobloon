@@ -21,6 +21,14 @@ pub(super) struct DeviceTab {
     view: String,
 }
 
+impl DeviceTab {
+    /// Lets go of the device plugins and their pictures (tens of megabytes); they load again
+    /// when the tab is shown.
+    pub(super) fn release(&mut self) {
+        self.pictures = None;
+    }
+}
+
 /// The press of the profile's input a control part stands for.
 fn pressed_of(device: &DeviceState, input: Input) -> Pressed {
     let (kind, id, hat) = match input {
@@ -223,6 +231,9 @@ impl GameView {
             .iter()
             .filter(|c| c.view == tab.view)
             .collect();
+        let Some((texture, size)) = pictures.picture(ui.ctx(), &shown.id, &tab.view) else {
+            return;
+        };
         let callouts: Vec<style::Callout> = controls
             .iter()
             .map(|c| {
@@ -249,28 +260,22 @@ impl GameView {
                     lines.push("—".into());
                 }
                 let placed = ctx.profile.picture_card(&shown.id, &tab.view, &c.id);
+                let [x, y] = c.drawn();
                 style::Callout {
                     // The card points at the control as drawn (off its spot when moved out).
-                    at: Pos2::new(c.drawn()[0], c.drawn()[1]),
-                    side: match (placed.map(|p| p.side), c.side) {
-                        (Some(CardSide::Left), _) | (None, gob_devices::Side::Left) => {
-                            style::CalloutSide::Left
-                        }
-                        (Some(CardSide::Right), _) | (None, gob_devices::Side::Right) => {
-                            style::CalloutSide::Right
-                        }
+                    at: Pos2::new(x, y),
+                    side: match placed.map(|p| p.side) {
+                        Some(side) => callout_side(side),
+                        None => auto_side(c, size),
                     },
                     title: c.name.clone(),
                     lines,
                     group: None,
                     lit,
-                    place: placed.map(|p| p.y),
+                    place: placed.map(|p| p.at),
                 }
             })
             .collect();
-        let Some((texture, size)) = pictures.picture(ui.ctx(), &shown.id, &tab.view) else {
-            return;
-        };
         let pal = gob_devices::draw::Pal::new(ui.visuals(), style::accent(ui));
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(33));
@@ -285,12 +290,20 @@ impl GameView {
                     &callouts,
                 )
                 .caption(shown.credit.as_deref())
+                // Room for the controls drawn beside the picture, clear of the cards: they keep
+                // their size when the picture is made smaller.
+                .extent(gob_devices::draw::extent(
+                    controls.iter().copied(),
+                    size,
+                    0.0,
+                ))
+                .margin(gob_devices::draw::room(controls.iter().copied(), size))
                 // The same size as in the Input viewer (smaller only when it does not fit).
                 .max_height(size.y * crate::mapping::picture_scale(size))
                 .movable_cards(true)
                 .show(ui);
                 // A card dropped elsewhere stays there (in the profile).
-                if let Some((i, side, y)) = r.moved
+                if let Some((i, side, at)) = r.moved
                     && let Some(c) = controls.get(i)
                 {
                     ops.push(Op::PictureCard(PictureCard {
@@ -300,8 +313,10 @@ impl GameView {
                         side: match side {
                             style::CalloutSide::Left => CardSide::Left,
                             style::CalloutSide::Right => CardSide::Right,
+                            style::CalloutSide::Top => CardSide::Top,
+                            style::CalloutSide::Bottom => CardSide::Bottom,
                         },
-                        y,
+                        at,
                     }));
                 }
                 // A card's whole text when it does not fit.
@@ -347,5 +362,61 @@ impl GameView {
                     );
                 }
             });
+    }
+}
+
+fn callout_side(side: CardSide) -> style::CalloutSide {
+    match side {
+        CardSide::Left => style::CalloutSide::Left,
+        CardSide::Right => style::CalloutSide::Right,
+        CardSide::Top => style::CalloutSide::Top,
+        CardSide::Bottom => style::CalloutSide::Bottom,
+    }
+}
+
+/// Where a card goes until it is placed by hand: beside a control moved off the picture on the
+/// side it was moved to (above or below it: a row there), else the side the plugin names (also
+/// for a control moved a little within the picture), so its line stays short and does not cross
+/// the picture.
+fn auto_side(c: &Control, size: Vec2) -> style::CalloutSide {
+    match c.glyph {
+        Some([_, y]) if y < 0.0 => style::CalloutSide::Top,
+        Some([_, y]) if y > size.y => style::CalloutSide::Bottom,
+        Some([x, _]) if x < 0.0 => style::CalloutSide::Left,
+        Some([x, _]) if x > size.x => style::CalloutSide::Right,
+        _ => match c.side {
+            gob_devices::Side::Left => style::CalloutSide::Left,
+            gob_devices::Side::Right => style::CalloutSide::Right,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_card_keeps_the_plugins_side_unless_moved_off_the_picture() {
+        let size = Vec2::new(400.0, 300.0);
+        let control = |glyph: Option<[f32; 2]>| Control {
+            id: "trigger".into(),
+            name: "Trigger".into(),
+            kind: gob_devices::Kind::Button,
+            parts: None,
+            view: "front".into(),
+            at: [100.0, 100.0],
+            glyph,
+            side: gob_devices::Side::Left,
+            group: None,
+            look: None,
+        };
+        let side = |glyph| auto_side(&control(glyph), size);
+        assert_eq!(side(None), style::CalloutSide::Left);
+        // Moved a little, past the middle: still the plugin's side.
+        assert_eq!(side(Some([220.0, 100.0])), style::CalloutSide::Left);
+        assert_eq!(side(Some([420.0, 100.0])), style::CalloutSide::Right);
+        assert_eq!(side(Some([-20.0, 100.0])), style::CalloutSide::Left);
+        assert_eq!(side(Some([200.0, -10.0])), style::CalloutSide::Top);
+        assert_eq!(side(Some([200.0, 320.0])), style::CalloutSide::Bottom);
     }
 }

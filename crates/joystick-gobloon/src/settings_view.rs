@@ -27,6 +27,8 @@ pub enum SettingsTab {
 /// Changes that need more than a field update (re-styling, reloading strings).
 pub enum Change {
     Theme(Theme),
+    /// The accent color was picked (`None` = back to the green).
+    Accent(Option<[u8; 3]>),
     Language(String),
     /// The tray icon was switched on or off.
     Tray,
@@ -43,6 +45,8 @@ pub enum Change {
     Voice,
     /// Overlay settings changed.
     Overlay,
+    /// Panels (OSC) were switched on or off.
+    Panels,
 }
 
 /// What the attached controllers tell the settings pages.
@@ -59,6 +63,8 @@ pub struct Attached<'a> {
     pub overlay: &'a mut crate::overlay::Overlay,
     /// Whether OSC messages are received now.
     pub osc: gob_input::OscStatus,
+    /// The system cannot show a tray icon: the tray options say why and wait.
+    pub tray_missing: bool,
 }
 
 pub fn show(
@@ -118,7 +124,7 @@ pub fn show(
         SettingsTab::Appearance => {
             let change = appearance(ui, i18n, settings);
             ui.add_space(18.0);
-            tray_section(ui, i18n, settings).or(change)
+            tray_section(ui, i18n, settings, attached.tray_missing).or(change)
         }
         SettingsTab::General => {
             let change = general(ui, i18n, settings, attached.polls_devices);
@@ -131,10 +137,7 @@ pub fn show(
             .then_some(Change::Voice),
         SettingsTab::Overlay => crate::overlay::settings_tab(ui, i18n, settings, attached.overlay)
             .then_some(Change::Overlay),
-        SettingsTab::Panels => {
-            panels(ui, i18n, settings, &attached.osc);
-            None
-        }
+        SettingsTab::Panels => panels(ui, i18n, settings, &attached.osc),
         SettingsTab::Lighting => lighting(ui, i18n, settings, attached.led_devices),
         SettingsTab::About => {
             if about(ui, i18n, logo, updater, &mut settings.update_channel) {
@@ -147,7 +150,13 @@ pub fn show(
 
 /// Panels tab: receiving OSC (touch panels, Bitfocus Companion for Stream Deck and the like).
 /// The app applies the settings every frame.
-fn panels(ui: &mut egui::Ui, i18n: &I18n, settings: &mut Settings, status: &gob_input::OscStatus) {
+/// The Panels tab; [`Change::Panels`] when panels were switched on or off.
+fn panels(
+    ui: &mut egui::Ui,
+    i18n: &I18n,
+    settings: &mut Settings,
+    status: &gob_input::OscStatus,
+) -> Option<Change> {
     section_title(ui, icon::BROADCAST, &i18n.tr("settings-group-osc"));
     ui.label(RichText::new(i18n.tr("settings-osc-hint")).weak());
     ui.add_space(4.0);
@@ -218,6 +227,7 @@ fn panels(ui: &mut egui::Ui, i18n: &I18n, settings: &mut Settings, status: &gob_
     if on.changed() || port.changed() || network.changed() {
         settings.save();
     }
+    on.changed().then_some(Change::Panels)
 }
 
 /// Default LED colors per attached joystick with LED control.
@@ -347,6 +357,10 @@ fn general(
             i18n.tr("settings-activate-on-start"),
         ),
     );
+    let program_starts = ui.add(style::switch(
+        &mut settings.program_starts_profile,
+        i18n.tr("settings-program-starts-profile"),
+    ));
     let updates = ui.add(style::switch(
         &mut settings.check_updates,
         i18n.tr("settings-check-updates"),
@@ -513,6 +527,7 @@ fn general(
         &autostart,
         &reopen,
         &activate,
+        &program_starts,
         &updates,
         &input_events,
         &poll,
@@ -539,28 +554,45 @@ fn general(
 }
 
 /// Tray icon options (Appearance tab).
-fn tray_section(ui: &mut egui::Ui, i18n: &I18n, settings: &mut Settings) -> Option<Change> {
+/// `missing`: the system cannot show one; the options below the switch wait for it.
+fn tray_section(
+    ui: &mut egui::Ui,
+    i18n: &I18n,
+    settings: &mut Settings,
+    missing: bool,
+) -> Option<Change> {
     section_title(ui, icon::TRAY, &i18n.tr("settings-tray-title"));
     let tray = ui.add(style::switch(
         &mut settings.show_tray,
         i18n.tr("settings-tray"),
     ));
+    if missing {
+        ui.label(
+            RichText::new(format!(
+                "{}  {}",
+                icon::WARNING,
+                i18n.tr("settings-tray-missing")
+            ))
+            .weak(),
+        );
+    }
+    let usable = settings.show_tray && !missing;
     let close = ui.add_enabled(
-        settings.show_tray,
+        usable,
         style::switch(
             &mut settings.close_to_tray,
             i18n.tr("settings-close-to-tray"),
         ),
     );
     let minimize = ui.add_enabled(
-        settings.show_tray,
+        usable,
         style::switch(
             &mut settings.minimize_to_tray,
             i18n.tr("settings-minimize-to-tray"),
         ),
     );
     let double_click = ui.add_enabled(
-        settings.show_tray,
+        usable,
         style::switch(
             &mut settings.tray_double_click_activates,
             i18n.tr("settings-tray-double-click"),
@@ -572,7 +604,7 @@ fn tray_section(ui: &mut egui::Ui, i18n: &I18n, settings: &mut Settings) -> Opti
     tray.changed().then_some(Change::Tray)
 }
 
-fn appearance(ui: &mut egui::Ui, i18n: &I18n, settings: &Settings) -> Option<Change> {
+fn appearance(ui: &mut egui::Ui, i18n: &I18n, settings: &mut Settings) -> Option<Change> {
     let mut change = None;
     ui.horizontal(|ui| {
         for (theme, glyph, key) in [
@@ -598,6 +630,27 @@ fn appearance(ui: &mut egui::Ui, i18n: &I18n, settings: &Settings) -> Option<Cha
     });
     ui.add_space(12.0);
     ui.horizontal(|ui| {
+        ui.label(RichText::new(icon::PAINT_BRUSH).size(style::ICON_SIZE))
+            .on_hover_text(i18n.tr("settings-accent"));
+        let mut rgb = settings.accent.unwrap_or(style::DEFAULT_ACCENT);
+        if style::color_button(ui, &mut rgb, &i18n.tr("settings-accent")).changed() {
+            change = Some(Change::Accent(
+                (rgb != style::DEFAULT_ACCENT).then_some(rgb),
+            ));
+        }
+        if style::icon_button(
+            ui,
+            settings.accent.is_some(),
+            icon::ARROW_COUNTER_CLOCKWISE,
+            &i18n.tr("settings-accent-reset"),
+        )
+        .clicked()
+        {
+            change = Some(Change::Accent(None));
+        }
+    });
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
         ui.label(RichText::new(icon::GLOBE).size(style::ICON_SIZE))
             .on_hover_text(i18n.tr("settings-language"));
         let languages = i18n.languages();
@@ -615,6 +668,16 @@ fn appearance(ui: &mut egui::Ui, i18n: &I18n, settings: &Settings) -> Option<Cha
                 }
             });
     });
+    ui.add_space(12.0);
+    let labels = ui
+        .add(style::switch(
+            &mut settings.toolbar_labels,
+            i18n.tr("settings-toolbar-labels"),
+        ))
+        .on_hover_text(i18n.tr("settings-toolbar-labels-tip"));
+    if labels.changed() {
+        settings.save();
+    }
     change
 }
 
@@ -785,4 +848,40 @@ fn about(
         ui.label(RichText::new(i18n.tr("about-license")).weak());
     });
     channel_changed
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    use super::*;
+
+    /// Whether the tray options say why they wait, and whether "Close to tray" may be switched.
+    fn tray_options(missing: bool) -> (bool, bool) {
+        let i18n = I18n::new(crate::LANGUAGES, None);
+        let (note, close) = (
+            i18n.tr("settings-tray-missing"),
+            i18n.tr("settings-close-to-tray"),
+        );
+        let mut settings = Settings {
+            show_tray: true,
+            ..Settings::default()
+        };
+        let mut h = Harness::builder()
+            .with_context_setup(|ctx| crate::style::install_fonts(ctx, false))
+            .build_ui(move |ui| {
+                tray_section(ui, &i18n, &mut settings, missing);
+            });
+        h.run();
+        let told = h.query_by_label_contains(&note).is_some();
+        let usable = !h.get_by_label(&close).accesskit_node().is_disabled();
+        (told, usable)
+    }
+
+    #[test]
+    fn without_a_tray_the_tray_options_say_why_and_wait() {
+        assert_eq!(tray_options(true), (true, false));
+        assert_eq!(tray_options(false), (false, true));
+    }
 }

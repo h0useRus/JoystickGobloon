@@ -96,6 +96,9 @@
       <li><a href="index.html#platforms">Windows and Linux</a></li>
       <li><a href="index.html#faq">FAQ</a></li>
     </ul>
+    <a class="btn btn-white btn-sm nav-donate" href="https://www.paypal.com/paypalme/h0userus" rel="noopener">
+      <i class="ph-bold ph-heart" aria-hidden="true"></i> Donate
+    </a>
     <a class="btn btn-primary btn-sm nav-cta" href="https://github.com/h0useRus/JoystickGobloon/releases/latest">
       <i class="ph-bold ph-download-simple" aria-hidden="true"></i> Download
     </a>
@@ -119,6 +122,7 @@
       <li style="--i:10"><a href="index.html#platforms">Windows and Linux</a></li>
       <li style="--i:11"><a href="index.html#faq">FAQ</a></li>
       <li style="--i:12"><a class="btn btn-primary" href="https://github.com/h0useRus/JoystickGobloon/releases/latest"><i class="ph-bold ph-download-simple" aria-hidden="true"></i> Download for free</a></li>
+      <li style="--i:13"><a class="btn btn-white" href="https://www.paypal.com/paypalme/h0userus" rel="noopener"><i class="ph-bold ph-heart" aria-hidden="true"></i> Donate</a></li>
     </ul>
   </div>
 
@@ -193,7 +197,7 @@
           <h2 id="setup-title">Setting it up</h2>
           <article class="learn-action" id="language">
             <h3><i class="ph ph-translate" aria-hidden="true"></i>1. Speech model</h3>
-            <p>Open <span class="term">Settings</span>, <span class="term">Voice</span>. First choose the <span class="term">Speech recognizer</span>: <strong>Vosk</strong> (the default) listens only for the phrases of your commands, so a short command still lands on the right phrase with an accent, a quiet headset or some noise; <strong>sherpa-onnx</strong> writes down whatever is said and then finds the command it sounds like, which suits clear speech and longer phrases. Each shows its own models below; models you downloaded for the other one stay installed, so you can switch back and forth and compare.</p>
+            <p>Open <span class="term">Settings</span>, <span class="term">Voice</span>. <span class="term">Voice commands</span> at the top is on: switched off, the Voice tab of the Devices page is hidden, voice commands in profiles do nothing and no speech model takes memory (a running profile lets go of it at once); text to speech still works. First choose the <span class="term">Speech recognizer</span>: <strong>Vosk</strong> (the default) listens only for the phrases of your commands, so a short command still lands on the right phrase with an accent, a quiet headset or some noise; <strong>sherpa-onnx</strong> writes down whatever is said and then finds the command it sounds like, which suits clear speech and longer phrases. Each shows its own models below; models you downloaded for the other one stay installed, so you can switch back and forth and compare.</p>
             <p>Commands are spoken in the program's language unless you choose another one in the list (<span class="term">Same as the program</span> is the default), so you can keep the program in one language and speak another. With sherpa-onnx, <span class="term">Model size</span> chooses between the small model and the large, more accurate one; each shows the memory it needs (Vosk has one model per language). Click <span class="term">Download the speech model</span>; the progress bar shows the download, which is checked and unpacked by itself. <span class="term">Speech model installed</span> means it is ready; the bin removes it again.</p>
             <p>Models are kept in the <code>voice</code> folder of the program's data folder: <code>%APPDATA%\JoystickGobloon\voice</code> on Windows, <code>~/.config/JoystickGobloon/voice</code> on Linux, or next to the program for a portable copy with its own settings.</p>
             <figure class="shot"><img src="img/voice-settings.png" loading="lazy" width="1102" height="732" alt="Settings, Voice: the Vosk recognizer, English, its small model (about 130 MB of memory) installed, the microphone volume at 200 %, the microphone test, Keep the microphone open switched on, the least confidence at 50 %, and below, Text to speech set to Piper with the voice library installed"></figure>

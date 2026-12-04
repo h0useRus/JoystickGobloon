@@ -7,6 +7,7 @@
 use crate::style::{self, icon};
 
 use super::Grip;
+use super::snap::{self, Guide};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use gob_devices::{Control, Input, Kind};
 
@@ -134,6 +135,24 @@ impl Mapper {
                 .map(|(_, c)| c.clone())
         };
 
+        // Where a drag lands: snapped onto the other controls (their drawings; spots when a
+        // spot moves), the grid with Ctrl, or free with Alt. What lands on the picture snaps
+        // only to points on it: a drawing beside it would leave a guide away from the control.
+        let mode = ui.input(|i| snap::Mode::from_keys(&i.modifiers));
+        let catch = snap::CATCH / scale;
+        let inside =
+            |p: &[f32; 2]| (0.0..=size.x).contains(&p[0]) && (0.0..=size.y).contains(&p[1]);
+        let land = |raw: [f32; 2], skip: Option<&str>, spots: bool, on_picture: bool| {
+            let others: Vec<[f32; 2]> = controls
+                .iter()
+                .filter(|(_, c)| Some(c.id.as_str()) != skip)
+                .map(|(_, c)| if spots { c.at } else { c.drawn() })
+                .filter(|p| !on_picture || inside(p))
+                .collect();
+            snap::snap(raw, &others, mode, catch)
+        };
+        let on_picture = |at: [f32; 2]| [at[0].clamp(0.0, size.x), at[1].clamp(0.0, size.y)];
+
         // What is being dragged: a waiting number, or a placed tag with one input. Either can
         // go into a group: a button into a hat of buttons, an axis into another axis or a stick.
         let dragged_tag = self.moving.as_ref().and_then(|(id, _)| {
@@ -234,7 +253,8 @@ impl Mapper {
         self.layout.pending.clear();
         let pending = self.pending.clone();
         let corner = Rect::from_min_size(area.min, Vec2::new(area.width(), SLOT));
-        if pending.is_empty() {
+        // While a placed tag is dragged the snapping hint takes the row instead.
+        if pending.is_empty() && self.moving.is_none() {
             painter.text(
                 corner.left_center() + Vec2::new(4.0, 0.0),
                 Align2::LEFT_CENTER,
@@ -263,10 +283,21 @@ impl Mapper {
                 .on_hover_cursor(egui::CursorIcon::Grab)
                 .on_hover_text(format!("{label}\n{}", i18n.tr("map-dock-drag")));
             let lit = self.is_lit(*input);
-            let at = match (r.dragged(), ctx.pointer_latest_pos()) {
-                (true, Some(p)) => p,
+            // Over the picture and not over a group, it shows where it would land.
+            let landing = pointer
+                .filter(|p| r.dragged() && picture.contains(*p) && group_at(*p, *input).is_none())
+                .map(|p| {
+                    let (at, guides) = land(to_picture(p), None, false, true);
+                    (on_picture(at), guides)
+                });
+            let at = match (&landing, r.dragged(), ctx.pointer_latest_pos()) {
+                (Some((at, _)), _, _) => to_screen(*at),
+                (None, true, Some(p)) => p,
                 _ => home,
             };
+            if r.dragged() {
+                self.guides = landing.as_ref().map(|(_, g)| g.clone()).unwrap_or_default();
+            }
             let on_top = if r.dragged() {
                 ctx.layer_painter(egui::LayerId::new(
                     egui::Order::Tooltip,
@@ -290,9 +321,9 @@ impl Mapper {
                 dropped = match group_at(p, *input) {
                     Some((group, Some(part))) => Some(Drop::Part(*input, group.id, part)),
                     Some((_, None)) => None,
-                    None => picture
-                        .contains(p)
-                        .then(|| Drop::New(*input, to_picture(p))),
+                    None => picture.contains(p).then(|| {
+                        Drop::New(*input, on_picture(land(to_picture(p), None, false, true).0))
+                    }),
                 };
             }
             if r.secondary_clicked() {
@@ -326,13 +357,34 @@ impl Mapper {
                 self.selected = Some(c.id.clone());
             }
         }
-        if let Some((_, at)) = &mut self.moving
+        if let Some((id, at)) = &mut self.moving
             && let Some(p) = pointer
         {
-            *at = match self.grip {
+            // A spot never goes into a group, so it keeps snapping near one.
+            let over_group = self.grip != Grip::Spot
+                && dragged_tag
+                    .as_ref()
+                    .filter(|(t, _)| t == id)
+                    .is_some_and(|(_, input)| group_at(p, *input).is_some());
+            let raw = match self.grip {
                 Grip::Glyph => to_room(p),
                 _ => to_picture(p),
             };
+            let (landed, guides) = if over_group {
+                (raw, Vec::new())
+            } else {
+                land(
+                    raw,
+                    Some(id.as_str()),
+                    self.grip == Grip::Spot,
+                    self.grip != Grip::Glyph,
+                )
+            };
+            *at = match self.grip {
+                Grip::Glyph => landed,
+                _ => on_picture(landed),
+            };
+            self.guides = guides;
         }
         if response.drag_stopped()
             && let Some((id, at)) = self.moving.take()
@@ -359,6 +411,37 @@ impl Mapper {
                     _ => {}
                 },
             }
+        }
+        let dragging = self.moving.is_some()
+            || pending
+                .iter()
+                .any(|i| ctx.is_being_dragged(egui::Id::unique(("pending", *i))));
+        if dragging {
+            for guide in &self.guides {
+                draw_guide(&painter, accent, guide, &to_screen);
+            }
+            // The waiting numbers fill the corner row while one of them is dragged: the hint
+            // goes below it then.
+            let (at, align) = if self.moving.is_some() {
+                (
+                    corner.right_center() - Vec2::new(4.0, 0.0),
+                    Align2::RIGHT_CENTER,
+                )
+            } else {
+                (
+                    corner.right_bottom() + Vec2::new(-4.0, 4.0),
+                    Align2::RIGHT_TOP,
+                )
+            };
+            painter.text(
+                at,
+                align,
+                i18n.tr("map-snap-hint"),
+                FontId::proportional(12.0),
+                visuals.weak_text_color(),
+            );
+        } else {
+            self.guides.clear();
         }
         if response.clicked() {
             self.selected = near.as_ref().map(|(_, c)| c.id.clone());
@@ -507,6 +590,36 @@ impl Mapper {
             "push" => i18n.tr("map-part-push"),
             "twist" => i18n.tr("map-part-twist"),
             other => slot_glyph(other).into(),
+        }
+    }
+}
+
+/// A guide of the control being dragged: a dashed line through the controls it lines up with,
+/// or one of the equal gaps it keeps, with a tick at each end.
+fn draw_guide(
+    painter: &egui::Painter,
+    accent: Color32,
+    guide: &Guide,
+    to_screen: &dyn Fn([f32; 2]) -> Pos2,
+) {
+    match *guide {
+        Guide::Line { a, b } => {
+            let (a, b) = (to_screen(a), to_screen(b));
+            let along = (b - a).normalized() * 16.0;
+            painter.add(egui::Shape::dashed_line(
+                &[a - along, b + along],
+                Stroke::new(1.0, accent),
+                5.0,
+                3.0,
+            ));
+        }
+        Guide::Gap { a, b } => {
+            let (a, b) = (to_screen(a), to_screen(b));
+            let tick = (b - a).normalized().rot90() * 5.0;
+            let stroke = Stroke::new(1.5, accent);
+            painter.line_segment([a, b], stroke);
+            painter.line_segment([a - tick, a + tick], stroke);
+            painter.line_segment([b - tick, b + tick], stroke);
         }
     }
 }
