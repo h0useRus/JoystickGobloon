@@ -631,40 +631,45 @@ impl Mapper {
     /// The mapping's buttons (in the main toolbar, or above the picture in the viewer's own
     /// window): done, undo, redo, copy another device's controls, export.
     pub fn toolbar(&mut self, ui: &mut egui::Ui, i18n: &I18n) {
-        if style::toolbar_button(ui, true, icon::CHECK, &i18n.tr("map-done")).clicked() {
+        // `label` and `tip` are i18n keys.
+        let tool = |ui: &mut egui::Ui, enabled: bool, glyph: &str, label: &str, tip: &str| {
+            let (label, tip) = (i18n.tr(label), i18n.tr(tip));
+            style::ToolbarItem::new(glyph, &label, &tip)
+                .enabled(enabled)
+                .show(ui)
+                .clicked()
+        };
+        if tool(ui, true, icon::CHECK, "tb-done", "map-done") {
             self.done();
         }
         let undo = self.store.can_undo();
-        if style::toolbar_button(
+        if tool(
             ui,
             undo,
             icon::ARROW_COUNTER_CLOCKWISE,
-            &i18n.tr("action-undo"),
-        )
-        .clicked()
-        {
+            "tb-undo",
+            "action-undo",
+        ) {
             let result = self.store.undo();
             self.report(result);
         }
         let redo = self.store.can_redo();
-        if style::toolbar_button(ui, redo, icon::ARROW_CLOCKWISE, &i18n.tr("action-redo")).clicked()
-        {
+        if tool(ui, redo, icon::ARROW_CLOCKWISE, "tb-redo", "action-redo") {
             let result = self.store.redo();
             self.report(result);
         }
         ui.separator();
         let can_copy = self.store.catalog.plugins.len() > 1;
-        if style::toolbar_button(ui, can_copy, icon::COPY, &i18n.tr("map-copy")).clicked() {
+        if tool(ui, can_copy, icon::COPY, "tb-copy", "map-copy") {
             self.copy = Some(CopyControls::default());
         }
-        if style::toolbar_button(
+        if tool(
             ui,
             self.plugin.is_some(),
             icon::EXPORT,
-            &i18n.tr("map-export"),
-        )
-        .clicked()
-            && let Some(id) = self.plugin.clone()
+            "tb-export",
+            "map-export",
+        ) && let Some(id) = self.plugin.clone()
         {
             self.export_file(&id);
         }

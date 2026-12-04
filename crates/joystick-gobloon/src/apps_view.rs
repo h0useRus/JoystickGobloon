@@ -389,12 +389,10 @@ impl AppsView {
     pub fn toolbar(&mut self, ui: &mut egui::Ui, i18n: &I18n, settings: &Settings) {
         let mut picked = None;
         let mut browse = false;
+        let (label, tip) = (i18n.tr("tb-add"), i18n.tr("apps-add"));
         let menu = style::toolbar_menu(
             ui,
-            true,
-            icon::APP_WINDOW,
-            Some(icon::PLUS),
-            &i18n.tr("apps-add"),
+            style::ToolbarItem::new(icon::APP_WINDOW, &label, &tip).badge(icon::PLUS),
             |ui| {
                 if ui
                     .button(format!(
@@ -420,7 +418,9 @@ impl AppsView {
         if browse && let Some(path) = program_dialog().pick_file() {
             self.add(path);
         }
-        if style::toolbar_button(ui, true, icon::ARROWS_CLOCKWISE, &i18n.tr("action-refresh"))
+        let (label, tip) = (i18n.tr("tb-refresh"), i18n.tr("action-refresh"));
+        if style::ToolbarItem::new(icon::ARROWS_CLOCKWISE, &label, &tip)
+            .show(ui)
             .clicked()
         {
             self.list = AppList::load();
@@ -434,7 +434,12 @@ impl AppsView {
                 i18n.tr("apps-inverse"),
                 i18n.tr("apps-inverse-tip")
             );
-            if style::toolbar_toggle(ui, inverse, icon::SWAP, &tip).clicked() {
+            let label = i18n.tr("tb-inverse");
+            if style::ToolbarItem::new(icon::SWAP, &label, &tip)
+                .selected(inverse)
+                .show(ui)
+                .clicked()
+            {
                 self.set_inverse(!inverse, settings);
             }
         }

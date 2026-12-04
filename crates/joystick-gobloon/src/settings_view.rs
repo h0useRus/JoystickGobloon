@@ -604,7 +604,7 @@ fn tray_section(
     tray.changed().then_some(Change::Tray)
 }
 
-fn appearance(ui: &mut egui::Ui, i18n: &I18n, settings: &Settings) -> Option<Change> {
+fn appearance(ui: &mut egui::Ui, i18n: &I18n, settings: &mut Settings) -> Option<Change> {
     let mut change = None;
     ui.horizontal(|ui| {
         for (theme, glyph, key) in [
@@ -668,6 +668,16 @@ fn appearance(ui: &mut egui::Ui, i18n: &I18n, settings: &Settings) -> Option<Cha
                 }
             });
     });
+    ui.add_space(12.0);
+    let labels = ui
+        .add(style::switch(
+            &mut settings.toolbar_labels,
+            i18n.tr("settings-toolbar-labels"),
+        ))
+        .on_hover_text(i18n.tr("settings-toolbar-labels-tip"));
+    if labels.changed() {
+        settings.save();
+    }
     change
 }
 

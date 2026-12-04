@@ -446,30 +446,31 @@ impl VJoyView {
         let used: Vec<u32> = self.devices.iter().map(|d| d.id).collect();
         let free = self.config.free_id(&used);
         let can = idle && free.is_some() && self.draft.is_none();
-        let r =
-            style::toolbar_button_badged(ui, can, icon::JOYSTICK, icon::PLUS, &i18n.tr("vjoy-add"));
-        let r = if free.is_none() {
-            r.on_disabled_hover_text(i18n.tr("vjoy-add-max"))
+        let tip = if free.is_none() {
+            i18n.tr("vjoy-add-max")
         } else {
-            r
+            i18n.tr("vjoy-add")
         };
+        let label = i18n.tr("tb-stick");
+        let r = style::ToolbarItem::new(icon::JOYSTICK, &label, &tip)
+            .badge(icon::PLUS)
+            .enabled(can)
+            .show(ui);
         if let (true, Some(id)) = (r.clicked(), free) {
             self.add(id);
         }
         if max_pads > 0 {
             let free = (1..=max_pads).find(|id| !self.gamepads.iter().any(|g| g.id == *id));
-            let r = style::toolbar_button_badged(
-                ui,
-                idle && free.is_some(),
-                icon::GAME_CONTROLLER,
-                icon::PLUS,
-                &i18n.tr("gamepad-add"),
-            );
-            let r = if free.is_none() {
-                r.on_disabled_hover_text(i18n.trf("gamepad-add-max", &[("n", max_pads.into())]))
+            let tip = if free.is_none() {
+                i18n.trf("gamepad-add-max", &[("n", max_pads.into())])
             } else {
-                r
+                i18n.tr("gamepad-add")
             };
+            let label = i18n.tr("tb-gamepad");
+            let r = style::ToolbarItem::new(icon::GAME_CONTROLLER, &label, &tip)
+                .badge(icon::PLUS)
+                .enabled(idle && free.is_some())
+                .show(ui);
             if let (true, Some(id)) = (r.clicked(), free) {
                 self.config.gamepad(true, id, i18n);
                 self.refreshed = None;
@@ -491,7 +492,13 @@ impl VJoyView {
                 self.devices.iter().any(|d| d.id == self.selected),
             ),
         };
-        if style::toolbar_button_badged(ui, idle && removable, glyph, icon::MINUS, &tip).clicked() {
+        let label = i18n.tr("tb-remove");
+        if style::ToolbarItem::new(glyph, &label, &tip)
+            .badge(icon::MINUS)
+            .enabled(idle && removable)
+            .show(ui)
+            .clicked()
+        {
             match self.pad {
                 Some(id) => {
                     self.config.gamepad(false, id, i18n);

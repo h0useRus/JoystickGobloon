@@ -220,8 +220,12 @@ impl ScriptsView {
         profile: &Profile,
         ops: &mut Vec<Op>,
     ) {
-        let new = i18n.tr("scripts-new");
-        if style::toolbar_button_badged(ui, true, icon::CODE, icon::PLUS, &new).clicked() {
+        let (label, new) = (i18n.tr("tb-script"), i18n.tr("scripts-new"));
+        if style::ToolbarItem::new(icon::CODE, &label, &new)
+            .badge(icon::PLUS)
+            .show(ui)
+            .clicked()
+        {
             let n = profile.script_instances().len() + 1;
             let name = i18n.trf("scripts-new-name", &[("n", n.to_string().into())]);
             ops.push(Op::AddScript {
@@ -230,8 +234,11 @@ impl ScriptsView {
             });
             self.selected = None;
         }
-        let file = i18n.tr("scripts-add-file");
-        if style::toolbar_button_badged(ui, true, icon::FILE_CODE, icon::PLUS, &file).clicked()
+        let (label, file) = (i18n.tr("tb-file"), i18n.tr("scripts-add-file"));
+        if style::ToolbarItem::new(icon::FILE_CODE, &label, &file)
+            .badge(icon::PLUS)
+            .show(ui)
+            .clicked()
             && let Some(path) = rfd::FileDialog::new()
                 .add_filter("Lua", &["lua", "luau"])
                 .pick_file()

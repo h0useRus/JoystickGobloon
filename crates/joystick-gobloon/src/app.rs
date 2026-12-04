@@ -2350,8 +2350,9 @@ impl JoystickGobloonApp {
     /// Main toolbar: always shown, above every page. On the left the actions of the page shown,
     /// on the right what every page has: device hiding and activating the profile.
     fn toolbar(&mut self, ui: &mut egui::Ui) {
+        style::set_toolbar_labels(ui.ctx(), self.settings.toolbar_labels);
         let loaded = self.profile.is_some();
-        let row = Vec2::new(ui.available_width(), 44.0);
+        let row = Vec2::new(ui.available_width(), style::toolbar_height(ui.ctx()) + 8.0);
         ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
             match self.page {
                 Page::Devices => self.profile_tools(ui),
@@ -2376,42 +2377,55 @@ impl JoystickGobloonApp {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let active = self.activation.is_active();
-                let (glyph, tip) = if active {
-                    (icon::STOP, "action-deactivate")
+                let (glyph, label, tip) = if active {
+                    (icon::STOP, "tb-stop", "action-deactivate")
                 } else {
-                    (icon::PLAY, "action-activate")
+                    (icon::PLAY, "tb-activate", "action-activate")
                 };
-                let toggle = ui.add_enabled_ui(loaded, |ui| {
-                    style::toolbar_toggle(ui, active, glyph, &self.i18n.tr(tip))
-                });
-                if toggle.inner.clicked() {
+                let (label, tip) = (self.i18n.tr(label), self.i18n.tr(tip));
+                let toggle = style::ToolbarItem::new(glyph, &label, &tip)
+                    .enabled(loaded)
+                    .selected(active)
+                    .show(ui);
+                if toggle.clicked() {
                     self.toggle_runner(ui.ctx());
                 }
                 ui.separator();
                 // Device hiding configuration (its own window); on/off is in the status bar.
                 let open = self.hidhide_window;
-                let tip = self.i18n.tr("nav-hidhide");
-                if style::toolbar_toggle(ui, open, icon::EYE_SLASH, &tip).clicked() {
+                let (label, tip) = (self.i18n.tr("tb-hiding"), self.i18n.tr("nav-hidhide"));
+                if style::ToolbarItem::new(icon::EYE_SLASH, &label, &tip)
+                    .selected(open)
+                    .show(ui)
+                    .clicked()
+                {
                     self.hidhide_window = !open;
                 }
             });
         });
     }
 
+    /// One toolbar button: `label` (one word, under the icon when labels are on) and `tip`
+    /// are i18n keys.
+    fn tool(&self, ui: &mut egui::Ui, enabled: bool, glyph: &str, label: &str, tip: &str) -> bool {
+        let (label, tip) = (self.i18n.tr(label), self.i18n.tr(tip));
+        style::ToolbarItem::new(glyph, &label, &tip)
+            .enabled(enabled)
+            .show(ui)
+            .clicked()
+    }
+
     /// The Profile page's toolbar buttons: the new profile wizard, new, open, save, save as,
     /// undo and redo.
     fn profile_tools(&mut self, ui: &mut egui::Ui) {
         let loaded = self.profile.is_some();
-        if style::toolbar_button(ui, true, icon::MAGIC_WAND, &self.i18n.tr("wizard-open")).clicked()
-        {
+        if self.tool(ui, true, icon::MAGIC_WAND, "tb-wizard", "wizard-open") {
             self.request(Pending::Wizard, ui.ctx());
         }
-        if style::toolbar_button(ui, true, icon::FILE_PLUS, &self.i18n.tr("action-new")).clicked() {
+        if self.tool(ui, true, icon::FILE_PLUS, "tb-new", "action-new") {
             self.request(Pending::New, ui.ctx());
         }
-        if style::toolbar_button(ui, true, icon::FOLDER_OPEN, &self.i18n.tr("action-open"))
-            .clicked()
-        {
+        if self.tool(ui, true, icon::FOLDER_OPEN, "tb-open", "action-open") {
             self.request(Pending::Open, ui.ctx());
         }
         let dirty = self.profile.as_ref().is_some_and(|p| p.dirty);
@@ -2420,17 +2434,16 @@ impl JoystickGobloonApp {
         } else {
             icon::FLOPPY_DISK
         };
-        if style::toolbar_button(ui, loaded, save, &self.i18n.tr("action-save")).clicked() {
+        if self.tool(ui, loaded, save, "tb-save", "action-save") {
             self.save();
         }
-        if style::toolbar_button(
+        if self.tool(
             ui,
             loaded,
             icon::FILE_ARROW_DOWN,
-            &self.i18n.tr("action-save-as"),
-        )
-        .clicked()
-        {
+            "tb-save-as",
+            "action-save-as",
+        ) {
             self.save_as();
         }
         ui.separator();
@@ -2438,24 +2451,22 @@ impl JoystickGobloonApp {
             .profile
             .as_ref()
             .map_or((false, false), |p| (p.can_undo(), p.can_redo()));
-        if style::toolbar_button(
+        if self.tool(
             ui,
             can_undo,
             icon::ARROW_COUNTER_CLOCKWISE,
-            &self.i18n.tr("action-undo"),
-        )
-        .clicked()
-        {
+            "tb-undo",
+            "action-undo",
+        ) {
             self.history(true);
         }
-        if style::toolbar_button(
+        if self.tool(
             ui,
             can_redo,
             icon::ARROW_CLOCKWISE,
-            &self.i18n.tr("action-redo"),
-        )
-        .clicked()
-        {
+            "tb-redo",
+            "action-redo",
+        ) {
             self.history(false);
         }
     }
