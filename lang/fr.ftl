@@ -1057,6 +1057,16 @@ alert-script-error = Erreur de script
 
 # Game bindings page (game export)
 nav-game = Assignations du jeu
+nav-label-devices = Périphériques
+nav-label-apps = Programmes
+nav-label-vjoy = Émulation
+nav-label-viewer = Entrées
+nav-label-calibration = Calibrage
+nav-label-scripts = Scripts
+nav-label-game = Jeu
+nav-label-settings = Paramètres
+nav-expand = Afficher les noms des pages
+nav-collapse = Masquer les noms des pages
 game-loading = Chargement des plugins d’export vers les jeux…
 game-no-plugins = Aucun plugin d’export vers les jeux trouvé.
 game-scanning = Recherche des jeux…

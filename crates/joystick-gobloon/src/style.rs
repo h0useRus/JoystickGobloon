@@ -231,17 +231,18 @@ pub fn eye(ui: &egui::Ui, hidden: bool, active: bool) -> (&'static str, Color32)
 }
 
 /// The rail button of the Game bindings page: a gamepad wired to three contacts, drawn here
-/// because the icon font has nothing like it. Sized and coloured like [`nav_toggle`].
-pub fn game_nav_toggle(ui: &mut egui::Ui, selected: bool, tooltip: &str) -> egui::Response {
-    let response = nav_toggle(ui, selected, " ", tooltip);
-    let color = if selected {
-        accent(ui)
-    } else {
-        ui.style().interact(&response).fg_stroke.color
-    };
+/// because the icon font has nothing like it. Sized and coloured like a [`nav_item`].
+pub fn game_nav_item(
+    ui: &mut egui::Ui,
+    selected: bool,
+    label: &str,
+    expanded: bool,
+) -> egui::Response {
+    let response = nav_item(ui, selected, "", label, expanded);
+    let color = nav_color(ui, &response, selected);
     game_icon(
         ui.painter(),
-        response.rect.center(),
+        nav_icon_center(response.rect),
         LARGE_ICON_SIZE + 4.0,
         color,
     );

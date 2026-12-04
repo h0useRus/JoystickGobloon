@@ -2144,37 +2144,104 @@ impl JoystickGobloonApp {
         }
     }
 
+    /// The rail's pages: page, icon (empty: drawn, the Game page), short label, tooltip.
+    const NAV_PAGES: [(Page, &'static str, &'static str, &'static str); 8] = [
+        (
+            Page::Devices,
+            icon::JOYSTICK,
+            "nav-label-devices",
+            "nav-devices",
+        ),
+        (Page::Apps, icon::APP_WINDOW, "nav-label-apps", "nav-apps"),
+        (
+            Page::VJoy,
+            icon::GAME_CONTROLLER,
+            "nav-label-vjoy",
+            "nav-vjoy",
+        ),
+        (
+            Page::Viewer,
+            icon::CHART_LINE,
+            "nav-label-viewer",
+            "nav-viewer",
+        ),
+        (
+            Page::Calibration,
+            icon::CROSSHAIR_SIMPLE,
+            "nav-label-calibration",
+            "nav-calibration",
+        ),
+        (
+            Page::Scripts,
+            icon::CODE,
+            "nav-label-scripts",
+            "nav-scripts",
+        ),
+        (Page::Game, "", "nav-label-game", "nav-game"),
+        (
+            Page::Settings,
+            icon::GEAR_SIX,
+            "nav-label-settings",
+            "nav-settings",
+        ),
+    ];
+
+    /// The rail's width: its icons, and with labels on the widest label beside them.
+    fn nav_width(&self, ui: &egui::Ui) -> f32 {
+        let inner = if self.settings.nav_labels {
+            let labels: Vec<String> = Self::NAV_PAGES
+                .iter()
+                .map(|(_, _, label, _)| self.i18n.tr(label))
+                .collect();
+            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+            style::nav_width(ui, &labels)
+        } else {
+            style::NAV_ICON_COLUMN
+        };
+        // The panel's margins, 8 on each side.
+        inner + 16.0
+    }
+
     fn nav_rail(&mut self, ui: &mut egui::Ui) {
-        ui.vertical_centered(|ui| {
-            // The logo is in the window title bar; the rail starts with the pages.
+        let open = self.settings.nav_labels;
+        let item = |this: &mut Self,
+                    ui: &mut egui::Ui,
+                    (page, glyph, label, tip): (Page, &str, &str, &str)| {
+            // Collapsed, the tooltip says more than the one-word label.
+            let label = this.i18n.tr(if open { label } else { tip });
+            let selected = this.page == page;
+            let response = if glyph.is_empty() {
+                // The Game page has its own drawn icon: the icon font has none like it.
+                style::game_nav_item(ui, selected, &label, open)
+            } else {
+                style::nav_item(ui, selected, glyph, &label, open)
+            };
+            let more = this.i18n.tr(tip);
+            let response = if open && more != label {
+                response.on_hover_text(more)
+            } else {
+                response
+            };
+            if response.clicked() {
+                this.page = page;
+            }
+        };
+        let (top, settings) = Self::NAV_PAGES.split_at(Self::NAV_PAGES.len() - 1);
+        // The logo is in the window title bar; the rail starts with the pages.
+        ui.add_space(8.0);
+        for &entry in top {
+            item(self, ui, entry);
+        }
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.add_space(8.0);
-            for (page, glyph, key) in [
-                (Page::Devices, icon::JOYSTICK, "nav-devices"),
-                (Page::Apps, icon::APP_WINDOW, "nav-apps"),
-                (Page::VJoy, icon::GAME_CONTROLLER, "nav-vjoy"),
-                (Page::Viewer, icon::CHART_LINE, "nav-viewer"),
-                (Page::Calibration, icon::CROSSHAIR_SIMPLE, "nav-calibration"),
-                (Page::Scripts, icon::CODE, "nav-scripts"),
-            ] {
-                if style::nav_toggle(ui, self.page == page, glyph, &self.i18n.tr(key)).clicked() {
-                    self.page = page;
-                }
+            let tip = self
+                .i18n
+                .tr(if open { "nav-collapse" } else { "nav-expand" });
+            if style::nav_expander(ui, open, &tip).clicked() {
+                self.settings.nav_labels = !open;
+                self.settings.save();
             }
-            // The Game page has its own drawn icon: the icon font has none like it.
-            if style::game_nav_toggle(ui, self.page == Page::Game, &self.i18n.tr("nav-game"))
-                .clicked()
-            {
-                self.page = Page::Game;
-            }
-        });
-        ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
-            ui.add_space(8.0);
-            let selected = self.page == Page::Settings;
-            if style::nav_toggle(ui, selected, icon::GEAR_SIX, &self.i18n.tr("nav-settings"))
-                .clicked()
-            {
-                self.page = Page::Settings;
-            }
+            item(self, ui, settings[0]);
         });
     }
 
@@ -3039,9 +3106,10 @@ impl eframe::App for JoystickGobloonApp {
         if self.main_window.is_some_and(crate::platform::in_tray) {
             return;
         }
+        let nav_width = self.nav_width(root);
         egui::Panel::left("nav")
             .resizable(false)
-            .exact_size(60.0)
+            .exact_size(nav_width)
             .show(root, |ui| self.nav_rail(ui));
         let margin = egui::Margin {
             left: 16,

@@ -1065,6 +1065,16 @@ alert-script-error = Ошибка скрипта
 
 # Game bindings page (game export)
 nav-game = Привязки в игре
+nav-label-devices = Устройства
+nav-label-apps = Программы
+nav-label-vjoy = Эмуляция
+nav-label-viewer = Входы
+nav-label-calibration = Калибровка
+nav-label-scripts = Скрипты
+nav-label-game = Игра
+nav-label-settings = Настройки
+nav-expand = Показать названия страниц
+nav-collapse = Скрыть названия страниц
 game-loading = Загрузка плагинов экспорта в игры…
 game-no-plugins = Плагины экспорта в игры не найдены.
 game-scanning = Поиск игр…

@@ -1045,6 +1045,16 @@ alert-script-error = 스크립트 오류
 
 # Game bindings page (game export)
 nav-game = 게임 바인딩
+nav-label-devices = 장치
+nav-label-apps = 프로그램
+nav-label-vjoy = 에뮬레이션
+nav-label-viewer = 입력
+nav-label-calibration = 보정
+nav-label-scripts = 스크립트
+nav-label-game = 게임
+nav-label-settings = 설정
+nav-expand = 페이지 이름 표시
+nav-collapse = 페이지 이름 숨기기
 game-loading = 게임 내보내기 플러그인을 불러오는 중…
 game-no-plugins = 게임 내보내기 플러그인이 없습니다.
 game-scanning = 게임을 찾는 중…

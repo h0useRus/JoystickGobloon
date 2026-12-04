@@ -156,6 +156,8 @@ pub struct Settings {
     pub window_size: [f32; 2],
     /// The main window was maximized when last seen.
     pub window_maximized: bool,
+    /// The left rail shows its pages' names beside their icons.
+    pub nav_labels: bool,
     /// Experimental features (joystick LEDs): hidden and not run while off. Not in the UI:
     /// `experimental = true` in settings.gob turns them on.
     pub experimental: bool,
@@ -454,6 +456,7 @@ impl Default for Settings {
             log_level: LogLevel::default(),
             window_size: DEFAULT_WINDOW_SIZE,
             window_maximized: false,
+            nav_labels: false,
             calibration: BTreeMap::new(),
             debounce: BTreeMap::new(),
             leds: BTreeMap::new(),

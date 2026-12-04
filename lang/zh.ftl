@@ -1045,6 +1045,16 @@ alert-script-error = 脚本错误
 
 # Game bindings page (game export)
 nav-game = 游戏绑定
+nav-label-devices = 设备
+nav-label-apps = 程序
+nav-label-vjoy = 模拟
+nav-label-viewer = 输入
+nav-label-calibration = 校准
+nav-label-scripts = 脚本
+nav-label-game = 游戏
+nav-label-settings = 设置
+nav-expand = 显示页面名称
+nav-collapse = 隐藏页面名称
 game-loading = 正在加载游戏导出插件…
 game-no-plugins = 未找到游戏导出插件。
 game-scanning = 正在查找游戏…
