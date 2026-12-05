@@ -415,15 +415,22 @@ mod imp {
         fn drop(&mut self) {
             if let Some(drain) = self.drain.take() {
                 drain.stop.store(true, Ordering::SeqCst);
-                // The drain may be about to send its next read: cancel until it has ended.
-                while !drain.thread.is_finished() {
+                // The drain may be about to send its next read: cancel until it has ended, for
+                // a while. Should the driver never let go, the file is closed anyway (its
+                // cleanup ends the read too); the thread sees `stop` and sends no more.
+                let start = std::time::Instant::now();
+                while !drain.thread.is_finished() && start.elapsed() < STOP_WAIT {
                     // SAFETY: the file is open until below; this only cancels its reads.
                     unsafe {
                         let _ = CancelIoEx(self.file, None);
                     }
                     std::thread::sleep(std::time::Duration::from_millis(1));
                 }
-                let _ = drain.thread.join();
+                if drain.thread.is_finished() {
+                    let _ = drain.thread.join();
+                } else {
+                    log::warn!("vJoy: the force feedback read did not end; releasing anyway");
+                }
             }
             // SAFETY: both handles came from this module, nothing uses them now, closed once.
             unsafe {
@@ -456,20 +463,32 @@ mod imp {
                 let stop = stop.clone();
                 move || drain(raw, &stop)
             })
+            .map_err(|e| log::warn!("vJoy device {id}: no force feedback reader ({e})"))
             .ok()
             .map(|thread| Drain { stop, thread });
         Some(Handle { file, event, drain })
     }
 
-    /// The drain thread: one force feedback read after another until stopped, cancelled or
-    /// the driver refuses.
+    /// How long releasing a device waits for its force feedback read to end.
+    const STOP_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+    /// Room for one force feedback report: the driver fails a read (and the game's report)
+    /// that does not fit 8 bytes of header plus the report; vJoy's largest is far smaller.
+    const FFB_BUFFER: usize = 1024;
+
+    /// The drain thread: one force feedback read after another until stopped. A failed read
+    /// is tried again after a pause that grows to a second, so the game is never left alone.
     fn drain(file: Raw, stop: &AtomicBool) {
         // SAFETY: a plain manual-reset event, closed below.
         let Ok(event) = (unsafe { CreateEventW(None, true, false, None) }) else {
+            log::warn!("vJoy: no event for the force feedback reader");
             return;
         };
-        let mut data = [0u8; 128];
+        let mut data = vec![0u8; FFB_BUFFER];
+        let mut pause = std::time::Duration::ZERO;
         while !stop.load(Ordering::SeqCst) {
+            if !pause.is_zero() {
+                std::thread::sleep(pause);
+            }
             let mut overlapped = OVERLAPPED {
                 hEvent: event,
                 ..Default::default()
@@ -494,8 +513,19 @@ mod imp {
                         Err(e) => e.code() == ERROR_IO_PENDING.to_hresult(),
                     }
                 } && unsafe { GetOverlappedResult(file.0, &overlapped, &mut got, true).is_ok() };
-            if !read || got == 0 {
-                break;
+            if read && got > 0 {
+                pause = std::time::Duration::ZERO;
+            } else if !stop.load(Ordering::SeqCst) {
+                if pause.is_zero() {
+                    log::debug!(
+                        "vJoy: force feedback read failed ({}); trying again",
+                        windows::core::Error::from_thread()
+                    );
+                }
+                pause = (pause * 2).clamp(
+                    std::time::Duration::from_millis(10),
+                    std::time::Duration::from_secs(1),
+                );
             }
         }
         // SAFETY: created above, no request uses it now.
