@@ -277,7 +277,9 @@ fn failure(code: Option<i32>, stderr: &[u8]) -> String {
         .unwrap_or(text)
         .trim();
     match code {
-        Some(126) => "the password dialog was closed or could not be shown".into(),
+        Some(126) if text.is_empty() => {
+            "the password dialog was closed or could not be shown".into()
+        }
         Some(127) if text.is_empty() => "not authorized".into(),
         _ if text.is_empty() => format!("pkexec ended with {code:?}"),
         _ => text.to_string(),
