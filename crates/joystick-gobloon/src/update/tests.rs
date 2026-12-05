@@ -394,6 +394,55 @@ fn a_portable_version_must_list_its_exe() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn release_pages_name_their_tags() {
+    assert_eq!(
+        tag_in("https://github.com/o/r/releases/tag/v1.1.0").as_deref(),
+        Some("v1.1.0")
+    );
+    assert_eq!(tag_in("https://github.com/o/r/releases"), None);
+    let feed = r#"<feed><entry><link rel="alternate" href="https://github.com/o/r/releases/tag/v1.1.0"/>
+        <id>tag:github.com,2008:Repository/1/v1.1.0</id></entry>
+        <entry><link rel="alternate" href="https://github.com/o/r/releases/tag/v1.1.0-alpha.135"/></entry>
+        <entry><link href="https://github.com/o/r/releases/tag/v1.1.0"/></entry></feed>"#;
+    assert_eq!(feed_tags(feed), ["v1.1.0", "v1.1.0-alpha.135"]);
+    let a = "5223cda2dc51548bbc4c2562116851c7d40f14a65dc788ac3fe863f0ca44cc3c";
+    let b = "477c0c317391c57f597963c7771e72b0cd82ad1b512c4482fbee9b67d3271785";
+    let page = format!(
+        r#"<span>sha256:{a}</span>
+        <clipboard-copy id="clipboard-button-sha256:{a}" aria-label="Copy to clipboard digest for J-1.1.0-portable.zip" value="sha256:{a}">
+        <span>sha256:{b}</span>
+        <clipboard-copy id="clipboard-button-sha256:{b}" aria-label="Copy to clipboard digest for J-1.1.0-setup.exe" value="sha256:{b}">"#
+    );
+    assert_eq!(page_digest(&page, "J-1.1.0-setup.exe").as_deref(), Some(b));
+    assert_eq!(
+        page_digest(&page, "J-1.1.0-portable.zip").as_deref(),
+        Some(a)
+    );
+    assert_eq!(page_digest(&page, "J-1.1.0-x86_64.AppImage"), None);
+}
+
+/// Network: without the API, the release pages offer an old version the latest release and,
+/// on the alpha channel, a release with the asset.
+#[test]
+#[ignore]
+fn the_release_pages_stand_in_for_the_api() {
+    let old = Version::parse("0.15.3").unwrap();
+    let release = from_pages(UpdateChannel::Release, &old, "-setup.exe").unwrap();
+    let release = release.expect("the latest release");
+    assert!(release.version.pre.is_empty() && release.version > old);
+    assert!(
+        release.asset.digest.is_some(),
+        "the assets page gives the digest"
+    );
+    let alpha = from_pages(UpdateChannel::Alpha, &old, "-portable.zip").unwrap();
+    let alpha = alpha.expect("a release with the portable zip");
+    assert!(alpha.version >= release.version && alpha.asset.digest.is_some());
+    // The digest is the file's: download and check it.
+    let dir = prepare(&alpha).unwrap();
+    assert!(matches!(dir, Prepared::Portable(_)));
+}
+
 /// Network: the alpha channel's list has alpha builds, and an old version is offered one.
 #[test]
 #[ignore]
