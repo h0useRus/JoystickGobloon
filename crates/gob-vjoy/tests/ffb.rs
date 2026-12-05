@@ -12,8 +12,8 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
 };
 use windows::Win32::Devices::HumanInterfaceDevice::{
-    HIDP_CAPS, HidD_FreePreparsedData, HidD_GetHidGuid, HidD_GetPreparsedData, HidP_GetCaps,
-    PHIDP_PREPARSED_DATA,
+    HIDD_ATTRIBUTES, HIDP_CAPS, HidD_FreePreparsedData, HidD_GetAttributes, HidD_GetHidGuid,
+    HidD_GetPreparsedData, HidP_GetCaps, PHIDP_PREPARSED_DATA,
 };
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, HANDLE,
@@ -108,6 +108,17 @@ fn output_len(handle: HANDLE) -> u16 {
     caps.OutputReportByteLength
 }
 
+/// The collection is vJoy's (vendor 1234, product BEAD), not another root HID device.
+fn is_vjoy(handle: HANDLE) -> bool {
+    let mut attributes = HIDD_ATTRIBUTES {
+        Size: size_of::<HIDD_ATTRIBUTES>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: attribute query on an open HID handle.
+    let read = unsafe { HidD_GetAttributes(handle, &mut attributes) };
+    read && attributes.VendorID == 0x1234 && attributes.ProductID == 0xBEAD
+}
+
 /// Writes a Device Control report to device 1's collection as a game would; whether it
 /// completed within `wait`.
 fn game_writes_device_control(wait: Duration) -> bool {
@@ -117,6 +128,13 @@ fn game_writes_device_control(wait: Duration) -> bool {
             return None;
         }
         let h = open(p)?;
+        if !is_vjoy(h) {
+            // SAFETY: opened above, used by nothing else.
+            unsafe {
+                let _ = CloseHandle(h);
+            }
+            return None;
+        }
         Some((h, output_len(h)))
     }) else {
         panic!("vJoy device 1 not found among {paths:?}");
