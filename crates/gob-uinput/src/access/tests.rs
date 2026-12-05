@@ -131,3 +131,16 @@ echo \"$@\" >> '{}'
     assert!(calls.starts_with("control --reload-rules"), "{calls}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn pkexec_failures_keep_its_reason() {
+    let no_agent = b"Error executing command as another user: No authentication agent found.\n";
+    assert_eq!(
+        failure(Some(127), no_agent),
+        "No authentication agent found."
+    );
+    assert_eq!(failure(Some(127), b""), "not authorized");
+    assert!(failure(Some(126), b"").contains("dialog"));
+    assert_eq!(failure(Some(1), b"cp: denied\n"), "cp: denied");
+    assert!(failure(None, b"").contains("None"));
+}
