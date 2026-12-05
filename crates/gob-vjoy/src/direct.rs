@@ -486,8 +486,15 @@ mod imp {
         let mut data = vec![0u8; FFB_BUFFER];
         let mut pause = std::time::Duration::ZERO;
         while !stop.load(Ordering::SeqCst) {
-            if !pause.is_zero() {
-                std::thread::sleep(pause);
+            // The pause is slept in short steps that watch `stop`: a release waits only
+            // STOP_WAIT, and the file must not be read after it was closed. Devices without
+            // force feedback refuse every read, so their pause is always the longest one.
+            let resume = std::time::Instant::now() + pause;
+            while !stop.load(Ordering::SeqCst) && std::time::Instant::now() < resume {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if stop.load(Ordering::SeqCst) {
+                break;
             }
             let mut overlapped = OVERLAPPED {
                 hEvent: event,
@@ -517,10 +524,14 @@ mod imp {
                 pause = std::time::Duration::ZERO;
             } else if !stop.load(Ordering::SeqCst) {
                 if pause.is_zero() {
-                    log::debug!(
-                        "vJoy: force feedback read failed ({}); trying again",
-                        windows::core::Error::from_thread()
-                    );
+                    if read {
+                        log::debug!("vJoy: force feedback read returned nothing; trying again");
+                    } else {
+                        log::debug!(
+                            "vJoy: force feedback read failed ({}); trying again",
+                            windows::core::Error::from_thread()
+                        );
+                    }
                 }
                 pause = (pause * 2).clamp(
                     std::time::Duration::from_millis(10),
