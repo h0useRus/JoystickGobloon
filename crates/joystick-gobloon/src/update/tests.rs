@@ -394,6 +394,33 @@ fn a_portable_version_must_list_its_exe() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn release_pages_name_their_tags() {
+    assert_eq!(
+        tag_in("https://github.com/o/r/releases/tag/v1.1.0").as_deref(),
+        Some("v1.1.0")
+    );
+    assert_eq!(tag_in("https://github.com/o/r/releases"), None);
+    let feed = r#"<feed><entry><link rel="alternate" href="https://github.com/o/r/releases/tag/v1.1.0"/>
+        <id>tag:github.com,2008:Repository/1/v1.1.0</id></entry>
+        <entry><link rel="alternate" href="https://github.com/o/r/releases/tag/v1.1.0-alpha.135"/></entry>
+        <entry><link href="https://github.com/o/r/releases/tag/v1.1.0"/></entry></feed>"#;
+    assert_eq!(feed_tags(feed), ["v1.1.0", "v1.1.0-alpha.135"]);
+}
+
+/// Network: without the API, the release pages offer an old version the latest release and,
+/// on the alpha channel, a release with the asset.
+#[test]
+#[ignore]
+fn the_release_pages_stand_in_for_the_api() {
+    let old = Version::parse("0.15.3").unwrap();
+    let release = from_pages(UpdateChannel::Release, &old, "-setup.exe").unwrap();
+    let release = release.expect("the latest release");
+    assert!(release.version.pre.is_empty() && release.version > old);
+    let alpha = from_pages(UpdateChannel::Alpha, &old, "-portable.zip").unwrap();
+    assert!(alpha.is_some_and(|r| r.version >= release.version));
+}
+
 /// Network: the alpha channel's list has alpha builds, and an old version is offered one.
 #[test]
 #[ignore]

@@ -1,7 +1,9 @@
 //! Updates from GitHub releases. Only final releases count (GitHub's "latest release" is never a
 //! pre-release), and only when newer than this build. An installed copy runs the new installer
 //! silently, which starts the app again; a portable copy swaps its files and restarts itself.
-//! Downloads are checked against the SHA-256 digest GitHub keeps for every release asset.
+//! Downloads are checked against the SHA-256 digest GitHub keeps for every release asset. When
+//! GitHub's API refuses (it allows 60 requests an hour per address without an account), the
+//! release pages tell the versions instead, without digests.
 
 use crate::settings::UpdateChannel;
 use std::path::{Path, PathBuf};
@@ -18,6 +20,9 @@ use crate::style::{self, icon};
 const LATEST: &str = "https://api.github.com/repos/h0useRus/JoystickGobloon/releases/latest";
 /// The newest releases, alpha builds included (newest first).
 const RECENT: &str = "https://api.github.com/repos/h0useRus/JoystickGobloon/releases?per_page=30";
+/// The release pages, read when the API refuses: `/latest` redirects to the latest final
+/// release's tag, `.atom` lists the newest releases, `/download/<tag>/<file>` serves an asset.
+const PAGES: &str = "https://github.com/h0useRus/JoystickGobloon/releases";
 /// The restarted copy waits for the old process (`--wait-pid <pid>`) before the
 /// single-instance check, which would otherwise hand over to the old window.
 pub const WAIT_PID: &str = "--wait-pid";
@@ -297,19 +302,98 @@ fn latest(channel: UpdateChannel) -> Result<Option<Release>, String> {
             .call()
             .map_err(|e| e.to_string())
     };
-    let releases: Vec<GhRelease> = match channel {
-        UpdateChannel::Release => vec![
-            get(LATEST)?
+    let api = || -> Result<Vec<GhRelease>, String> {
+        Ok(match channel {
+            UpdateChannel::Release => vec![
+                get(LATEST)?
+                    .body_mut()
+                    .read_json()
+                    .map_err(|e| e.to_string())?,
+            ],
+            UpdateChannel::Alpha => get(RECENT)?
                 .body_mut()
                 .read_json()
                 .map_err(|e| e.to_string())?,
-        ],
-        UpdateChannel::Alpha => get(RECENT)?
-            .body_mut()
-            .read_json()
-            .map_err(|e| e.to_string())?,
+        })
     };
-    newest(releases, &current, suffix, channel)
+    match api() {
+        Ok(releases) => newest(releases, &current, suffix, channel),
+        Err(e) => {
+            log::info!("update: GitHub API: {e}; reading the release pages");
+            from_pages(channel, &current, suffix)
+        }
+    }
+}
+
+/// [`latest`] from the release pages, which have no request limit: the tags they name, newest
+/// first, each checked for the asset.
+fn from_pages(
+    channel: UpdateChannel,
+    current: &Version,
+    suffix: &str,
+) -> Result<Option<Release>, String> {
+    use ureq::ResponseExt;
+    let tags = match channel {
+        UpdateChannel::Release => {
+            let page = agent()
+                .get(format!("{PAGES}/latest"))
+                .call()
+                .map_err(|e| e.to_string())?;
+            tag_in(&page.get_uri().to_string()).into_iter().collect()
+        }
+        UpdateChannel::Alpha => feed_tags(
+            &agent()
+                .get(format!("{PAGES}.atom"))
+                .call()
+                .map_err(|e| e.to_string())?
+                .body_mut()
+                .read_to_string()
+                .map_err(|e| e.to_string())?,
+        ),
+    };
+    let mut found: Vec<(Version, String)> = tags
+        .into_iter()
+        .filter_map(|tag| Some((Version::parse(tag.trim_start_matches('v')).ok()?, tag)))
+        .filter(|(v, _)| *v > *current && (channel == UpdateChannel::Alpha || v.pre.is_empty()))
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    for (version, tag) in found {
+        let name = format!("JoystickGobloon-{version}{suffix}");
+        let url = format!("{PAGES}/download/{tag}/{name}");
+        if agent().head(&url).call().is_ok() {
+            let asset = GhAsset {
+                name,
+                browser_download_url: url,
+                digest: None,
+            };
+            return Ok(Some(Release { version, asset }));
+        }
+        log::debug!("update: release {version} has no {name} (yet)");
+    }
+    Ok(None)
+}
+
+/// The tag in a release page's address (`.../releases/tag/v1.1.0`).
+fn tag_in(text: &str) -> Option<String> {
+    let rest = text.split("/releases/tag/").nth(1)?;
+    let tag: String = rest
+        .chars()
+        .take_while(|c| !matches!(c, '"' | '<' | '?' | '#' | '/') && !c.is_whitespace())
+        .collect();
+    (!tag.is_empty()).then_some(tag)
+}
+
+/// The tags an Atom feed of releases links to, in its order (newest first), each once.
+fn feed_tags(feed: &str) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    for part in feed.split("/releases/tag/").skip(1) {
+        if let Some(tag) = tag_in(&format!("/releases/tag/{part}"))
+            && !tags.contains(&tag)
+        {
+            tags.push(tag);
+        }
+    }
+    tags
 }
 
 /// The newest of `releases` that `channel` takes, newer than `current`, with its asset. Final
