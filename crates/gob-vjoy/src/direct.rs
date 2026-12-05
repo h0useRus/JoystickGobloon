@@ -25,6 +25,10 @@ pub const RESET_DEV: u32 = ioctl(0x91F, FILE_WRITE_ACCESS);
 pub const GET_POSITIONS: u32 = ioctl(0x920, FILE_READ_ACCESS);
 pub const GET_DEV_STAT: u32 = ioctl(0x91D, FILE_ANY_ACCESS);
 pub const GET_DRV_INFO: u32 = ioctl(0x91E, FILE_ANY_ACCESS);
+/// `CTL_CODE(FILE_DEVICE_UNKNOWN, 0x912, METHOD_OUT_DIRECT, FILE_ANY_ACCESS)`: the next force
+/// feedback report a game sent the acquired device.
+#[cfg(any(windows, test))]
+const GET_FFB_DATA: u32 = ioctl(0x912, FILE_ANY_ACCESS) | 2;
 
 /// vJoy's HID identity.
 pub const VENDOR_ID: u16 = 0x1234;
@@ -288,6 +292,8 @@ fn axis_slot(usage: u16) -> Option<u8> {
 #[cfg(windows)]
 mod imp {
     use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use windows::Win32::Devices::DeviceAndDriverInstallation::{
         DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, HDEVINFO, SP_DEVICE_INTERFACE_DATA,
         SP_DEVICE_INTERFACE_DETAIL_DATA_W, SetupDiDestroyDeviceInfoList,
@@ -298,11 +304,17 @@ mod imp {
         HidD_FreePreparsedData, HidD_GetAttributes, HidD_GetHidGuid, HidD_GetPreparsedData,
         HidP_GetButtonCaps, HidP_GetCaps, HidP_GetValueCaps, HidP_Input, PHIDP_PREPARSED_DATA,
     };
-    use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE};
-    use windows::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    use windows::Win32::Foundation::{
+        CloseHandle, ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, HANDLE,
     };
-    use windows::Win32::System::IO::DeviceIoControl;
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_OVERLAPPED, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    use windows::Win32::System::IO::{
+        CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED,
+    };
+    use windows::Win32::System::Threading::CreateEventW;
     use windows::core::{GUID, PCWSTR};
 
     /// `{781EF630-72B2-11D2-B852-00C04FAD5101}`
@@ -370,53 +382,161 @@ mod imp {
         Some(path[..cut].to_string())
     }
 
-    /// An open device handle, closed on drop.
-    pub struct Handle(HANDLE);
+    /// An acquired device, closed on drop: its handle, opened overlapped like vJoyInterface's
+    /// so the force feedback drain can wait on it while positions are sent, the event those
+    /// sends wait on, and the drain.
+    pub struct Handle {
+        file: HANDLE,
+        event: HANDLE,
+        drain: Option<Drain>,
+    }
 
-    // SAFETY: a file handle may be used from any thread; calls on it are synchronous.
+    // SAFETY: file and event handles may be used from any thread; `ioctl` waits for its own
+    // request, and the drain uses an event of its own.
     unsafe impl Send for Handle {}
+
+    /// Reads the device's force feedback data and drops it. While a program has a device
+    /// open, the driver queues every force feedback report a game sends it until the program
+    /// reads it; a game's report nobody reads never completes, and a game that waits for it
+    /// (some do while starting) stops responding. vJoyInterface reads them on a thread too.
+    struct Drain {
+        stop: Arc<AtomicBool>,
+        thread: std::thread::JoinHandle<()>,
+    }
+
+    /// A handle handed to the drain thread; the [`Handle`] closes it only after the thread ends.
+    #[derive(Clone, Copy)]
+    struct Raw(HANDLE);
+
+    // SAFETY: see `Raw`: the handle stays open while the thread uses it.
+    unsafe impl Send for Raw {}
 
     impl Drop for Handle {
         fn drop(&mut self) {
-            // SAFETY: the handle came from CreateFileW and is closed once.
+            if let Some(drain) = self.drain.take() {
+                drain.stop.store(true, Ordering::SeqCst);
+                // The drain may be about to send its next read: cancel until it has ended.
+                while !drain.thread.is_finished() {
+                    // SAFETY: the file is open until below; this only cancels its reads.
+                    unsafe {
+                        let _ = CancelIoEx(self.file, None);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                let _ = drain.thread.join();
+            }
+            // SAFETY: both handles came from this module, nothing uses them now, closed once.
             unsafe {
-                let _ = CloseHandle(self.0);
+                let _ = CloseHandle(self.event);
+                let _ = CloseHandle(self.file);
             }
         }
     }
 
     /// Opens `device_NNN` for writing: this acquires it. Fails while another program has it.
     pub fn open_device(namespace: &str, id: u8) -> Option<Handle> {
-        open(
+        let file = open(
             &format!("{namespace}device_{id:03}"),
             GENERIC_READ.0 | GENERIC_WRITE.0,
-        )
-        .map(Handle)
+            FILE_FLAG_OVERLAPPED,
+        )?;
+        // SAFETY: a plain manual-reset event.
+        let Ok(event) = (unsafe { CreateEventW(None, true, false, None) }) else {
+            // SAFETY: just opened, used by nothing else.
+            unsafe {
+                let _ = CloseHandle(file);
+            }
+            return None;
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let raw = Raw(file);
+        let drain = std::thread::Builder::new()
+            .name(format!("vjoy-ffb-{id}"))
+            .spawn({
+                let stop = stop.clone();
+                move || drain(raw, &stop)
+            })
+            .ok()
+            .map(|thread| Drain { stop, thread });
+        Some(Handle { file, event, drain })
     }
 
-    /// One IOCTL on an open device; the bytes it returned (`None` on failure).
+    /// The drain thread: one force feedback read after another until stopped, cancelled or
+    /// the driver refuses.
+    fn drain(file: Raw, stop: &AtomicBool) {
+        // SAFETY: a plain manual-reset event, closed below.
+        let Ok(event) = (unsafe { CreateEventW(None, true, false, None) }) else {
+            return;
+        };
+        let mut data = [0u8; 128];
+        while !stop.load(Ordering::SeqCst) {
+            let mut overlapped = OVERLAPPED {
+                hEvent: event,
+                ..Default::default()
+            };
+            let mut got = 0u32;
+            // SAFETY: `data` and `overlapped` stay in place until the read has completed:
+            // it is waited for before either is touched again.
+            let read =
+                unsafe {
+                    let sent = DeviceIoControl(
+                        file.0,
+                        GET_FFB_DATA,
+                        None,
+                        0,
+                        Some(data.as_mut_ptr().cast()),
+                        data.len() as u32,
+                        None,
+                        Some(&mut overlapped),
+                    );
+                    match sent {
+                        Ok(()) => true,
+                        Err(e) => e.code() == ERROR_IO_PENDING.to_hresult(),
+                    }
+                } && unsafe { GetOverlappedResult(file.0, &overlapped, &mut got, true).is_ok() };
+            if !read || got == 0 {
+                break;
+            }
+        }
+        // SAFETY: created above, no request uses it now.
+        unsafe {
+            let _ = CloseHandle(event);
+        }
+    }
+
+    /// One IOCTL on an open device, waited for; the bytes it returned (`None` on failure).
     pub fn ioctl(handle: &Handle, code: u32, input: &[u8], out_len: usize) -> Option<Vec<u8>> {
         let mut out = vec![0u8; out_len];
         let mut returned = 0u32;
-        // SAFETY: buffers outlive the synchronous call.
+        let mut overlapped = OVERLAPPED {
+            hEvent: handle.event,
+            ..Default::default()
+        };
+        // SAFETY: buffers and `overlapped` stay in place until the request has completed:
+        // it is waited for before returning.
         unsafe {
-            DeviceIoControl(
-                handle.0,
+            let sent = DeviceIoControl(
+                handle.file,
                 code,
                 (!input.is_empty()).then(|| input.as_ptr().cast()),
                 input.len() as u32,
                 (out_len > 0).then(|| out.as_mut_ptr().cast()),
                 out_len as u32,
-                Some(&mut returned),
                 None,
-            )
-            .ok()?;
+                Some(&mut overlapped),
+            );
+            if let Err(e) = sent
+                && e.code() != ERROR_IO_PENDING.to_hresult()
+            {
+                return None;
+            }
+            GetOverlappedResult(handle.file, &overlapped, &mut returned, true).ok()?;
         }
         out.truncate(returned as usize);
         Some(out)
     }
 
-    fn open(path: &str, access: u32) -> Option<HANDLE> {
+    fn open(path: &str, access: u32, flags: FILE_FLAGS_AND_ATTRIBUTES) -> Option<HANDLE> {
         let p = wide(path);
         // SAFETY: plain CreateFileW on a NUL-terminated path.
         unsafe {
@@ -426,7 +546,7 @@ mod imp {
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 None,
                 OPEN_EXISTING,
-                FILE_FLAGS_AND_ATTRIBUTES(0),
+                flags,
                 None,
             )
             .ok()
@@ -438,6 +558,7 @@ mod imp {
         let handle = open(
             &format!("{namespace}device_000"),
             GENERIC_READ.0 | GENERIC_WRITE.0,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
         )?;
         let mut out = vec![0u8; out_len];
         let mut returned = 0u32;
@@ -568,7 +689,7 @@ mod imp {
             })
             .filter_map(|p| {
                 // Zero access: attributes and capabilities only, works while acquired.
-                let handle = open(p, 0)?;
+                let handle = open(p, 0, FILE_FLAGS_AND_ATTRIBUTES(0))?;
                 let c = read_collection(handle);
                 // SAFETY: the handle came from CreateFileW.
                 unsafe {
@@ -613,6 +734,7 @@ mod tests {
         assert_eq!(LOAD_POSITIONS, 0x0022_A440);
         assert_eq!(RESET_DEV, 0x0022_A47C);
         assert_eq!(GET_POSITIONS, 0x0022_6480);
+        assert_eq!(GET_FFB_DATA, 0x0022_244A);
     }
 
     #[test]
