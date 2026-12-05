@@ -3,7 +3,7 @@
 //! silently, which starts the app again; a portable copy swaps its files and restarts itself.
 //! Downloads are checked against the SHA-256 digest GitHub keeps for every release asset. When
 //! GitHub's API refuses (it allows 60 requests an hour per address without an account), the
-//! release pages tell the versions instead, without digests.
+//! release pages and their assets pages tell the versions and digests instead.
 
 use crate::settings::UpdateChannel;
 use std::path::{Path, PathBuf};
@@ -295,56 +295,47 @@ fn latest(channel: UpdateChannel) -> Result<Option<Release>, String> {
         return Ok(None);
     };
     let current = Version::parse(crate::VERSION).map_err(|e| format!("own version: {e}"))?;
-    let get = |url: &str| {
-        agent()
-            .get(url)
-            .header("Accept", "application/vnd.github+json")
-            .call()
-            .map_err(|e| e.to_string())
-    };
-    let api = || -> Result<Vec<GhRelease>, String> {
+    let api = || -> Result<Vec<GhRelease>, ureq::Error> {
+        let get = |url: &str| {
+            agent()
+                .get(url)
+                .header("Accept", "application/vnd.github+json")
+                .call()
+        };
         Ok(match channel {
-            UpdateChannel::Release => vec![
-                get(LATEST)?
-                    .body_mut()
-                    .read_json()
-                    .map_err(|e| e.to_string())?,
-            ],
-            UpdateChannel::Alpha => get(RECENT)?
-                .body_mut()
-                .read_json()
-                .map_err(|e| e.to_string())?,
+            UpdateChannel::Release => vec![get(LATEST)?.body_mut().read_json()?],
+            UpdateChannel::Alpha => get(RECENT)?.body_mut().read_json()?,
         })
     };
     match api() {
         Ok(releases) => newest(releases, &current, suffix, channel),
-        Err(e) => {
-            log::info!("update: GitHub API: {e}; reading the release pages");
-            from_pages(channel, &current, suffix)
+        // GitHub answered but refused (the request limit): the pages have none. Network
+        // errors would only fail again, slowly, on the pages.
+        Err(e @ ureq::Error::StatusCode(_)) => {
+            log::debug!("update: GitHub API: {e}; reading the release pages");
+            from_pages(channel, &current, suffix).map_err(|p| format!("{e}; release pages: {p}"))
         }
+        Err(e) => Err(e.to_string()),
     }
 }
 
 /// [`latest`] from the release pages, which have no request limit: the tags they name, newest
-/// first, each checked for the asset.
+/// first, each looked up on its assets page for the file and its SHA-256 digest.
 fn from_pages(
     channel: UpdateChannel,
     current: &Version,
     suffix: &str,
 ) -> Result<Option<Release>, String> {
     use ureq::ResponseExt;
+    let get = |url: &str| agent().get(url).call();
     let tags = match channel {
         UpdateChannel::Release => {
-            let page = agent()
-                .get(format!("{PAGES}/latest"))
-                .call()
-                .map_err(|e| e.to_string())?;
-            tag_in(&page.get_uri().to_string()).into_iter().collect()
+            let page = get(&format!("{PAGES}/latest")).map_err(|e| e.to_string())?;
+            let uri = page.get_uri().to_string();
+            vec![tag_in(&uri).ok_or_else(|| format!("no release tag in {uri}"))?]
         }
         UpdateChannel::Alpha => feed_tags(
-            &agent()
-                .get(format!("{PAGES}.atom"))
-                .call()
+            &get(&format!("{PAGES}.atom"))
                 .map_err(|e| e.to_string())?
                 .body_mut()
                 .read_to_string()
@@ -359,24 +350,42 @@ fn from_pages(
     found.sort_by(|a, b| b.0.cmp(&a.0));
     for (version, tag) in found {
         let name = format!("JoystickGobloon-{version}{suffix}");
-        let url = format!("{PAGES}/download/{tag}/{name}");
-        if agent().head(&url).call().is_ok() {
-            let asset = GhAsset {
-                name,
-                browser_download_url: url,
-                digest: None,
-            };
-            return Ok(Some(Release { version, asset }));
+        let page = match get(&format!("{PAGES}/expanded_assets/{tag}")) {
+            Ok(mut page) => page
+                .body_mut()
+                .read_to_string()
+                .map_err(|e| e.to_string())?,
+            Err(ureq::Error::StatusCode(404)) => String::new(),
+            Err(e) => return Err(e.to_string()),
+        };
+        let url = format!("/download/{tag}/{name}\"");
+        if !page.contains(&url) {
+            log::debug!("update: release {version} has no {name} (yet)");
+            continue;
         }
-        log::debug!("update: release {version} has no {name} (yet)");
+        // Never an update without its digest.
+        let Some(digest) = page_digest(&page, &name) else {
+            log::warn!("update: release {version} shows no SHA-256 digest of {name}");
+            continue;
+        };
+        let asset = GhAsset {
+            browser_download_url: format!("{PAGES}/download/{tag}/{name}"),
+            name,
+            digest: Some(format!("sha256:{digest}")),
+        };
+        return Ok(Some(Release { version, asset }));
     }
     Ok(None)
 }
 
 /// The tag in a release page's address (`.../releases/tag/v1.1.0`).
 fn tag_in(text: &str) -> Option<String> {
-    let rest = text.split("/releases/tag/").nth(1)?;
-    let tag: String = rest
+    tag_at(text.split("/releases/tag/").nth(1)?)
+}
+
+/// The tag at the start of `text`, up to the end of the address it is in.
+fn tag_at(text: &str) -> Option<String> {
+    let tag: String = text
         .chars()
         .take_while(|c| !matches!(c, '"' | '<' | '?' | '#' | '/') && !c.is_whitespace())
         .collect();
@@ -386,14 +395,26 @@ fn tag_in(text: &str) -> Option<String> {
 /// The tags an Atom feed of releases links to, in its order (newest first), each once.
 fn feed_tags(feed: &str) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();
-    for part in feed.split("/releases/tag/").skip(1) {
-        if let Some(tag) = tag_in(&format!("/releases/tag/{part}"))
-            && !tags.contains(&tag)
-        {
+    for tag in feed.split("/releases/tag/").skip(1).filter_map(tag_at) {
+        if !tags.contains(&tag) {
             tags.push(tag);
         }
     }
     tags
+}
+
+/// The SHA-256 digest (hex) a release's assets page shows for file `name`: in the element whose
+/// label ends with the name (`aria-label="Copy to clipboard digest for <name>"`).
+fn page_digest(page: &str, name: &str) -> Option<String> {
+    let at = page.find(&format!("digest for {name}\""))?;
+    let start = page[..at].rfind('<')?;
+    let end = at + page[at..].find('>')?;
+    page[start..end].split("sha256:").skip(1).find_map(|part| {
+        let hex = part.get(..64)?;
+        hex.chars()
+            .all(|c| c.is_ascii_hexdigit())
+            .then(|| hex.to_string())
+    })
 }
 
 /// The newest of `releases` that `channel` takes, newer than `current`, with its asset. Final
