@@ -1,7 +1,7 @@
 # Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
-[SignPath Foundation](https://signpath.org/).
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org)
 
 ## What is signed
 
@@ -40,7 +40,19 @@ Joystick Gobloon works on the local computer: it reads game controllers, talks t
 HidHide and vJoy drivers and stores its settings and log in `%APPDATA%\JoystickGobloon`. Links in the
 *About* page open in the web browser only when you click them.
 
-The only network access is the update check: on startup (unless *Check for a new version on startup* is
-switched off in Settings → General) and when you press *Check for updates* in *About*, it asks
-`api.github.com` for the latest release of this project and, when there is a newer one, downloads it from
-GitHub. No personal data is sent; GitHub sees an ordinary request with the app version as user agent.
+Network access happens only in these cases:
+
+- **Update check**: on startup (unless *Check for a new version on startup* is switched off in Settings →
+  General) and when you press *Check for updates* in *About*, it asks `api.github.com` for the latest release
+  of this project and, when there is a newer one, downloads it from GitHub and installs it (on startup
+  without asking, since that is what the switch is for; from *About* when you press *Install*).
+- **Controller pictures**: when a connected controller has no picture, the Input viewer reads the list of
+  pictures from this repository on `raw.githubusercontent.com`; a picture itself is downloaded only when you
+  press *Download picture*.
+- **Downloads you start**: speech recognition models, voices and the speech library (Settings → Voice)
+  from `alphacephei.com` and the sherpa-onnx releases on `github.com`.
+- **OSC** (Settings → Panels), only when you turn it on: it listens on the UDP port you choose (this PC only,
+  or the local network if you pick that) and sends OSC messages only to the hosts your profile names.
+
+No personal data, telemetry or usage statistics are sent; the servers above see an ordinary request with the
+app version as user agent.

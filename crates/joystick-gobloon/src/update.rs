@@ -21,7 +21,9 @@ const LATEST: &str = "https://api.github.com/repos/h0useRus/JoystickGobloon/rele
 /// The newest releases, alpha builds included (newest first).
 const RECENT: &str = "https://api.github.com/repos/h0useRus/JoystickGobloon/releases?per_page=30";
 /// The release pages, read when the API refuses: `/latest` redirects to the latest final
-/// release's tag, `.atom` lists the newest releases, `/download/<tag>/<file>` serves an asset.
+/// release's tag, `.atom` lists the newest releases (only 10, the API path reads 30: enough
+/// for an update, a build without this copy's file is rare), `/download/<tag>/<file>` serves
+/// an asset.
 const PAGES: &str = "https://github.com/h0useRus/JoystickGobloon/releases";
 /// The restarted copy waits for the old process (`--wait-pid <pid>`) before the
 /// single-instance check, which would otherwise hand over to the old window.
@@ -309,9 +311,10 @@ fn latest(channel: UpdateChannel) -> Result<Option<Release>, String> {
     };
     match api() {
         Ok(releases) => newest(releases, &current, suffix, channel),
-        // GitHub answered but refused (the request limit): the pages have none. Network
-        // errors would only fail again, slowly, on the pages.
-        Err(e @ ureq::Error::StatusCode(_)) => {
+        // GitHub refused (403/429: the request limit; the pages have none) or failed (5xx).
+        // Other answers (404: no final release yet) and network errors stay what they are:
+        // the pages would only say the same, or fail again slowly.
+        Err(e @ ureq::Error::StatusCode(403 | 429 | 500..=599)) => {
             log::debug!("update: GitHub API: {e}; reading the release pages");
             from_pages(channel, &current, suffix).map_err(|p| format!("{e}; release pages: {p}"))
         }

@@ -2207,6 +2207,7 @@ dependencies = [
 name = "gob-vjoy"
 version = "0.6.0"
 dependencies = [
+ "log",
  "windows",
 ]
 

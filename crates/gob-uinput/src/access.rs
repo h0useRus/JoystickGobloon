@@ -263,9 +263,26 @@ fn pkexec(args: &[&str]) -> Result<(), String> {
         .map_err(|e| format!("pkexec: {e}"))?;
     match output.status.code() {
         Some(0) => Ok(()),
-        // pkexec: the dialog was dismissed (126) or the password was not accepted (127).
-        Some(126 | 127) => Err("not authorized".into()),
-        _ => Err(String::from_utf8_lossy(&output.stderr).trim().to_string()),
+        code => Err(failure(code, &output.stderr)),
+    }
+}
+
+/// Why pkexec did not run the command, in its own words where it gave them: 127 covers a wrong
+/// password as well as no password dialog at all (no authentication agent in the session).
+fn failure(code: Option<i32>, stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let text = text.trim();
+    let text = text
+        .strip_prefix("Error executing command as another user:")
+        .unwrap_or(text)
+        .trim();
+    match code {
+        Some(126) if text.is_empty() => {
+            "the password dialog was closed or could not be shown".into()
+        }
+        Some(127) if text.is_empty() => "not authorized".into(),
+        _ if text.is_empty() => format!("pkexec ended with {code:?}"),
+        _ => text.to_string(),
     }
 }
 
