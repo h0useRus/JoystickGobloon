@@ -60,3 +60,13 @@ vigem-client = "0.1.4"
 lto = true
 codegen-units = 1
 strip = true
+# Size first (26.3 -> 21.2 MB); the input -> engine -> virtual joystick path stays at full speed.
+# No panic = "abort": a panicking thread would take the app down and skip the vJoy release on drop.
+opt-level = "s"
+
+[profile.release.package]
+gob-core.opt-level = 3
+gob-input.opt-level = 3
+gob-engine.opt-level = 3
+gob-vjoy.opt-level = 3
+gob-virtual.opt-level = 3
