@@ -51,7 +51,9 @@ branch (16.x) - read it for behavior. Work on ONE crate per session.
   + filter.rs: jitter threshold per axis (in `Calibration::jitter`) and button/hat debounce per device
   (`set_debounce`), applied in service.rs for every backend; the snapshot shows filtered values, `raw` stays as read
   + low-level keyboard hook (platform/windows/keyboard.rs) -> InputEvent::Key (no auto-repeat, injected keys ignored); keyboard bindings
-  use KEYBOARD_GUID, input type "key", id extended<<8|scan, and behave as buttons in the engine;
+  use KEYBOARD_GUID, input type "key", id extended<<8|scan, and behave as buttons in the engine; the same thread's mouse
+  hook (Linux: mice read with the keyboards) -> InputEvent::Mouse = MOUSE_GUID buttons, id `MouseButton::input_id`
+  (wheel = press + release); `block_inputs` swallows the keys/clicks of modifiers that block (Windows only, `can_block_inputs`);
   Linux `held_keys()` (keyboard.rs, keyboards kept open) = the only "keys held now" reader (engine + app)
 - crates/gob-vjoy    talks to the vJoy driver directly (direct.rs: device_NNN handles + IOCTLs, HID caps; no
   vJoyInterface.dll / vJoyConfig.exe); VJoy::acquire -> Device (reset+release on drop); axis slots 1..8 like
@@ -276,7 +278,7 @@ branch (16.x) - read it for behavior. Work on ONE crate per session.
 - Never change the user's real HidHide/vJoy state in tests without asking.
 - No synthetic mouse clicks for GUI checks: other windows may overlap and receive them. Screenshot only, ask the user to click.
   Debug builds open a page at start with env `JOYSTICK_GOBLOON_START_PAGE` = hidhide (window) | modifiers (window) | modes (window) | apps | vjoy | viewer | viewer-window | calibration | scripts | game | wizard (new profile wizard) | switch-unsaved / switch-stopped (switching-by-program dialogs) | settings | general | about | lighting | panels | overlay (Settings > Overlay, placing it),
-  select an input with `JOYSTICK_GOBLOON_EXPAND` = axis1 | button3 | hat1 ... (script2 = the second script on the Scripts page), a tab with `JOYSTICK_GOBLOON_TAB` = keyboard | voice | osc | events | logical | game-wiring (Game page schematic; the table is its first tab),
+  select an input with `JOYSTICK_GOBLOON_EXPAND` = axis1 | button3 | hat1 ... (script2 = the second script on the Scripts page), a tab with `JOYSTICK_GOBLOON_TAB` = keyboard | mouse | voice | osc | events | logical | game-wiring (Game page schematic; the table is its first tab),
   `JOYSTICK_GOBLOON_GAME_IMPORT=1` takes the game's bindings into a profile without any on the Game page (debug only),
   `JOYSTICK_GOBLOON_GAME_DIALOG` = capture | conflict | choose | unmapped opens that dialog of the Game page with sample data,
   the first device's info window with `JOYSTICK_GOBLOON_INFO=1`, every input viewer view with `JOYSTICK_GOBLOON_VIEWER=all` (or a

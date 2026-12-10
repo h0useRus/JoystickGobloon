@@ -663,6 +663,14 @@ struct Config {
     held: bool,
 }
 
+/// A modifier of the profile, as the engine keeps it.
+struct ModifierInput {
+    key: InputKey,
+    name: String,
+    /// See `gob_core::Modifier::pass_through`.
+    pass_through: bool,
+}
+
 pub struct Engine {
     /// Shared so running a node does not copy it (its child lists, curve points, keys).
     nodes: Vec<Arc<Node>>,
@@ -764,8 +772,8 @@ pub struct Engine {
     zone_last: HashMap<NodeId, usize>,
     /// The layer the held modifiers choose, kept when a modifier changes (read every pass).
     layer_now: Layer,
-    /// Modifier inputs and their names; they only choose layers, their bindings do not run.
-    modifiers: Vec<(InputKey, String)>,
+    /// Modifier inputs: they choose layers; only those passed through run their bindings too.
+    modifiers: Vec<ModifierInput>,
     /// Layer a button or hat chose when pressed; its release goes there too.
     pressed_layers: HashMap<InputKey, Layer>,
     /// Axes moved by button-axis actions.
@@ -950,7 +958,11 @@ impl Engine {
                     kind,
                     id,
                 };
-                engine.modifiers.push((key, m.name.clone()));
+                engine.modifiers.push(ModifierInput {
+                    key,
+                    name: m.name.clone(),
+                    pass_through: m.pass_through,
+                });
             }
         }
         let mut virtual_id = 0;
@@ -1649,25 +1661,58 @@ impl Engine {
         self.run_scripts(key, value, &before, now, out);
         if self.is_modifier(key) {
             self.after_layer_change(&layer, now, out);
-            self.after_mode_change(&before, now, out);
-            return;
+            if !self.passes_through(key) {
+                self.after_mode_change(&before, now, out);
+                return;
+            }
         }
         self.dispatch(key, value, before.clone(), now, out);
         self.after_mode_change(&before, now, out);
     }
 
     fn is_modifier(&self, key: &InputKey) -> bool {
-        self.modifiers.iter().any(|(k, _)| k == key)
+        self.modifiers.iter().any(|m| m.key == *key)
+    }
+
+    /// A modifier whose own bindings run too.
+    fn passes_through(&self, key: &InputKey) -> bool {
+        self.modifiers
+            .iter()
+            .any(|m| m.key == *key && m.pass_through)
     }
 
     /// The modifiers held right now.
     fn held_layer(&self) -> Layer {
+        self.held_layer_without(None)
+    }
+
+    /// The modifiers held right now, but `skip`: a modifier's own bindings run in the layer of
+    /// the others.
+    fn held_layer_without(&self, skip: Option<&InputKey>) -> Layer {
         Layer::new(
             self.modifiers
                 .iter()
-                .filter(|(k, _)| self.buttons.get(k).copied().unwrap_or(false))
-                .map(|(_, name)| name.as_str()),
+                .filter(|m| Some(&m.key) != skip)
+                .filter(|m| self.buttons.get(&m.key).copied().unwrap_or(false))
+                .map(|m| m.name.as_str()),
         )
+    }
+
+    /// Keyboard keys (scan code, extended) and mouse buttons (input ids) other programs must not
+    /// get: the profile's modifiers that are not passed through (`gob_input::block_inputs`).
+    pub fn blocked_inputs(&self) -> (Vec<(u16, bool)>, Vec<u8>) {
+        let (mut keys, mut mouse) = (Vec::new(), Vec::new());
+        for m in self.modifiers.iter().filter(|m| !m.pass_through) {
+            if *m.key.device == *gob_core::KEYBOARD_GUID {
+                let k = gob_core::key_from_input_id(m.key.id);
+                keys.push((k.scan_code, k.extended));
+            } else if *m.key.device == *gob_core::MOUSE_GUID
+                && let Ok(id) = u8::try_from(m.key.id)
+            {
+                mouse.push(id);
+            }
+        }
+        (keys, mouse)
     }
 
     /// Layer an event runs in: buttons and hats keep the one they were pressed in until
@@ -1682,14 +1727,14 @@ impl Engine {
                 if let Some(layer) = self.pressed_layers.get(key) {
                     return layer.clone();
                 }
-                let layer = self.held_layer();
+                let layer = self.held_layer_without(Some(key));
                 self.pressed_layers.insert(key.clone(), layer.clone());
                 layer
             }
             Value::Button(false) | Value::Hat(None) => self
                 .pressed_layers
                 .remove(key)
-                .unwrap_or_else(|| self.held_layer()),
+                .unwrap_or_else(|| self.held_layer_without(Some(key))),
         }
     }
 

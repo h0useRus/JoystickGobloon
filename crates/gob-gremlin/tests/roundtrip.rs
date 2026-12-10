@@ -291,6 +291,7 @@ fn modifiers_and_layers_round_trip() {
             device_id: "{DEV-A}".into(),
             input_type: "button".into(),
             input_id: button.into(),
+            pass_through: name == "M2",
         }));
     }
     p.bind("{DEV-B}", "button", "4", "Default");
@@ -306,6 +307,9 @@ fn modifiers_and_layers_round_trip() {
             r#"<modifier name="M1" device-id="{DEV-A}" input-type="button" input-id="2"/>"#
         )
     );
+    assert!(written.contains(
+        r#"<modifier name="M2" device-id="{DEV-A}" input-type="button" input-id="3" pass-through="true"/>"#
+    ));
     assert!(written.contains(r#"<action-configuration layer="M1+M2">"#));
     assert!(written.contains(r#"<action-configuration send-state="true">"#));
     assert!(
@@ -420,6 +424,7 @@ fn format_headers() {
         device_id: "{DEV-A}".into(),
         input_type: "button".into(),
         input_id: "2".into(),
+        pass_through: false,
     });
     assert!(gob_gremlin::to_string(&p).contains(r#"<profile app="Gobloon" version="1">"#));
     assert_eq!(

@@ -3507,10 +3507,13 @@ impl eframe::App for JoystickGobloonApp {
         }
         if let (true, Some(loaded)) = (self.show_modifiers, &self.profile) {
             let mut open = true;
-            let devices = self.input.devices();
-            let ops =
-                self.modifiers_window
-                    .show(ctx, &self.i18n, &loaded.profile, &devices, &mut open);
+            let ops = self.modifiers_window.show(
+                ctx,
+                &self.i18n,
+                &loaded.profile,
+                &self.input,
+                &mut open,
+            );
             self.show_modifiers = open;
             if !ops.is_empty()
                 && let Some(loaded) = &mut self.profile

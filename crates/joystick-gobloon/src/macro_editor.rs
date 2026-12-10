@@ -576,7 +576,8 @@ fn action_name(a: &Action) -> Option<String> {
         .map(String::from)
 }
 
-fn mouse_key(b: MouseButton) -> &'static str {
+/// The i18n key of a mouse button's name.
+pub(crate) fn mouse_key(b: MouseButton) -> &'static str {
     match b {
         MouseButton::Left => "mouse-left",
         MouseButton::Right => "mouse-right",

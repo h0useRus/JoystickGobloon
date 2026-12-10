@@ -147,7 +147,8 @@ pub struct InputService {
     polling: Arc<AtomicBool>,
     /// See [`InputHandle::scanned`].
     scanned: Arc<AtomicBool>,
-    /// Keyboard keys as events (low-level hook); `None` if it could not be installed.
+    /// Keyboard keys and mouse buttons as events (low-level hooks); `None` if they could not be
+    /// installed.
     _keyboard: Option<crate::platform::keyboard::Hook>,
     /// See [`InputService::set_osc`].
     osc: Mutex<Osc>,
@@ -218,15 +219,23 @@ impl InputService {
         let keyboard = {
             let tx = broadcast.clone();
             let on_change = on_change.clone();
-            crate::platform::keyboard::start(Arc::new(move |scan_code, extended, pressed| {
-                let event = InputEvent::Key {
-                    scan_code,
-                    extended,
-                    pressed,
-                };
-                tx.send(event, Instant::now());
+            let keys = {
+                let (tx, on_change) = (tx.clone(), on_change.clone());
+                Arc::new(move |scan_code, extended, pressed| {
+                    let event = InputEvent::Key {
+                        scan_code,
+                        extended,
+                        pressed,
+                    };
+                    tx.send(event, Instant::now());
+                    on_change();
+                })
+            };
+            let mouse = Arc::new(move |button, pressed| {
+                tx.send(InputEvent::Mouse { button, pressed }, Instant::now());
                 on_change();
-            }))
+            });
+            crate::platform::keyboard::start(keys, mouse)
         };
         Self {
             snapshot,

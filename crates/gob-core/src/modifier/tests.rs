@@ -6,6 +6,7 @@ fn modifier(name: &str, button: &str) -> Modifier {
         device_id: "{DEV-A}".into(),
         input_type: "button".into(),
         input_id: button.into(),
+        pass_through: false,
     }
 }
 
@@ -134,4 +135,26 @@ fn add_rename_remove() {
     assert_eq!(p.inputs[0].configs.len(), 1, "the M1 layer stays");
     p.unbind_layer("{DEV-B}", "button", "4", "Default", &Layer::parse("M1"));
     assert!(p.inputs.is_empty() && p.action(&m1).is_none());
+}
+
+#[test]
+fn pass_through_is_set_per_modifier() {
+    let mut p = Profile::default();
+    assert!(p.add_modifier(modifier("M1", "2")));
+    assert!(!p.modifier("M1").unwrap().pass_through);
+    assert!(p.set_modifier_pass_through("M1", true));
+    assert!(p.modifier("M1").unwrap().pass_through);
+    assert!(!p.set_modifier_pass_through("M9", true));
+}
+
+#[test]
+fn mouse_input_ids_follow_the_button_list() {
+    use crate::MouseButton;
+    for b in MouseButton::ALL {
+        assert_eq!(MouseButton::from_input_id(b.input_id()), Some(b));
+    }
+    assert_eq!(MouseButton::Left.input_id(), 1);
+    assert_eq!(MouseButton::Back.input_id(), 5);
+    assert_eq!(MouseButton::from_input_id(0), None);
+    assert_eq!(MouseButton::from_input_id(8), None);
 }

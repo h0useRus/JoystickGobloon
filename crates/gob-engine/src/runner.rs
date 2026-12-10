@@ -916,6 +916,7 @@ fn run(mut engine: Engine, mut out: SystemOutput, shared: &Threads, on_change: &
         .unwrap_or_else(|e| e.into_inner())
         .voice
         .clone();
+    let mut blocking = Blocking::default();
     while !stop.load(Ordering::Relaxed) {
         for mut r in reloads.try_iter() {
             let result = acquire(&r.engine, &mut out, virtual_devices.as_ref());
@@ -951,9 +952,11 @@ fn run(mut engine: Engine, mut out: SystemOutput, shared: &Threads, on_change: &
                 }
                 engine.take_logical_changed();
                 *logical.lock().unwrap_or_else(|e| e.into_inner()) = engine.logical_values();
+                blocking = Blocking::default();
                 on_change();
             }
         }
+        blocking.update(&engine);
         // Reloads wrote to the devices above.
         out.flush();
         if engine.animating() != fine {
@@ -1079,6 +1082,38 @@ fn on_voice(
     true
 }
 
+/// The keys and mouse buttons kept from other programs: the modifiers that block, while the
+/// profile runs and is not paused. Lifted when the engine thread ends.
+#[derive(Default)]
+struct Blocking {
+    /// Paused when the lists were last set; `None`: not set for this engine yet.
+    paused: Option<bool>,
+}
+
+impl Blocking {
+    fn update(&mut self, engine: &Engine) {
+        let paused = engine.is_paused();
+        if self.paused == Some(paused) {
+            return;
+        }
+        self.paused = Some(paused);
+        let (keys, mouse) = if paused {
+            Default::default()
+        } else {
+            engine.blocked_inputs()
+        };
+        gob_input::block_inputs(&keys, &mouse);
+    }
+}
+
+impl Drop for Blocking {
+    fn drop(&mut self) {
+        if self.paused.is_some() {
+            gob_input::block_inputs(&[], &[]);
+        }
+    }
+}
+
 /// Device ids of input events as the engine's keys take them, made once per device.
 #[derive(Default)]
 struct DeviceIds(FastMap<String, Arc<str>>);
@@ -1137,6 +1172,10 @@ fn convert(ids: &mut DeviceIds, event: &InputEvent) -> Option<(InputKey, Value)>
                 Value::Button(*pressed),
             )
         }
+        InputEvent::Mouse { button, pressed } => (
+            ids.key(gob_core::MOUSE_GUID, InputKind::Button, u32::from(*button)),
+            Value::Button(*pressed),
+        ),
         // OSC messages go to the engine by address (`Engine::osc`).
         InputEvent::Osc { .. } | InputEvent::DevicesChanged => return None,
     })

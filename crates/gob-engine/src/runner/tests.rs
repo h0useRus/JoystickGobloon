@@ -291,3 +291,19 @@ fn panels_off_send_nothing_and_voice_off_forgets_its_setup() {
     assert!(out.osc.is_none(), "panels off: the sender goes");
     assert!(out.voice_config.is_none() && out.voice.is_none());
 }
+
+#[test]
+fn mouse_buttons_are_inputs_of_the_mouse_device() {
+    let mut ids = DeviceIds::default();
+    let event = InputEvent::Mouse {
+        button: 5,
+        pressed: true,
+    };
+    assert_eq!(
+        convert(&mut ids, &event),
+        Some((
+            InputKey::new(gob_core::MOUSE_GUID, InputKind::Button, 5),
+            Value::Button(true)
+        ))
+    );
+}

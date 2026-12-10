@@ -94,6 +94,7 @@ pub fn profile_from_element(root: &Element) -> Result<Profile, Error> {
                             device_id: attr("device-id"),
                             input_type: attr("input-type"),
                             input_id: attr("input-id"),
+                            pass_through: m.attr("pass-through") == Some("true"),
                         }
                     })
                     .collect();
@@ -187,11 +188,16 @@ pub fn profile_to_element(p: &Profile) -> Element {
             Section::Modifiers => container(
                 "modifiers",
                 p.modifiers.iter().map(|m| {
-                    Element::new("modifier")
+                    let el = Element::new("modifier")
                         .with_attr("name", &m.name)
                         .with_attr("device-id", &m.device_id)
                         .with_attr("input-type", &m.input_type)
-                        .with_attr("input-id", &m.input_id)
+                        .with_attr("input-id", &m.input_id);
+                    if m.pass_through {
+                        el.with_attr("pass-through", "true")
+                    } else {
+                        el
+                    }
                 }),
             ),
             Section::Scripts => p.scripts.clone(),

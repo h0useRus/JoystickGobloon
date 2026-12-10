@@ -485,6 +485,16 @@ impl MouseButton {
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|b| b.name() == s.trim())
     }
+
+    /// Input id of the button as an input of [`crate::MOUSE_GUID`]: 1 = left ... 7 = wheel down.
+    pub fn input_id(self) -> u32 {
+        Self::ALL.iter().position(|b| *b == self).unwrap_or(0) as u32 + 1
+    }
+
+    /// The button of a mouse input id ([`Self::input_id`]).
+    pub fn from_input_id(id: u32) -> Option<Self> {
+        Self::ALL.get((id as usize).checked_sub(1)?).copied()
+    }
 }
 
 /// What a map-to-mouse action does.

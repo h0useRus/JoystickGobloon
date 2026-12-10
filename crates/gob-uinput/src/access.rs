@@ -4,9 +4,10 @@
 //! the user at the seat access; it is installed once with administrator rights (`pkexec`), like
 //! vJoy's configuration on Windows.
 //!
-//! Keyboards are not in that rule: reading every keyboard is what keyboard bindings need, but
-//! any program of the user could then read what is typed. Users who want keyboard bindings opt
-//! in with a rule of its own ([`KEYBOARD_RULE`], [`install_keyboard`]) or the `input` group.
+//! Keyboards and mice are not in that rule: reading every keyboard is what keyboard bindings
+//! need, but any program of the user could then read what is typed. Users who want keyboard or
+//! mouse bindings opt in with a rule of its own ([`KEYBOARD_RULE`], [`install_keyboard`]) or the
+//! `input` group.
 //! Sticks with more than 80 buttons get read access to their raw HID node one by one
 //! ([`install_raw`]). Hidden sticks get their raw HID node closed to the user again
 //! ([`set_hidden_sticks`]).
@@ -27,14 +28,15 @@ KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", OPTIONS+=\"static_nod
 SUBSYSTEM==\"input\", KERNEL==\"event*\", ENV{ID_INPUT_JOYSTICK}==\"1\", TAG+=\"uaccess\"
 ";
 
-/// Opt-in rule for keyboard bindings, in a file of its own so it can be removed alone.
+/// Opt-in rule for keyboard and mouse bindings, in a file of its own so it can be removed alone.
 pub const KEYBOARD_RULE_PATH: &str = "/etc/udev/rules.d/70-joystick-gobloon-keyboard.rules";
 
 /// The keyboard rule's text.
 pub const KEYBOARD_RULE: &str = "\
-# Joystick Gobloon: the user at the seat may read keyboards, for keyboard bindings (allowed in
-# Joystick Gobloon; any program of the user can then read what is typed).
+# Joystick Gobloon: the user at the seat may read keyboards and mice, for keyboard and mouse
+# bindings (allowed in Joystick Gobloon; any program of the user can then read what is typed).
 SUBSYSTEM==\"input\", KERNEL==\"event*\", ENV{ID_INPUT_KEYBOARD}==\"1\", TAG+=\"uaccess\"
+SUBSYSTEM==\"input\", KERNEL==\"event*\", ENV{ID_INPUT_MOUSE}==\"1\", TAG+=\"uaccess\"
 ";
 
 /// Rules giving the user at the seat read access to the raw HID node (hidraw) of single sticks,
@@ -204,29 +206,46 @@ fn udev_flag(sys_event: &Path, line: &str) -> bool {
     entry.is_ok_and(|e| e.lines().any(|l| l.trim() == line))
 }
 
-/// The keyboard rule is installed.
+/// The keyboard rule is installed as this version writes it (one from before mice were in it
+/// counts as missing, so the user is asked again).
 pub fn keyboard_rule_installed() -> bool {
-    Path::new(KEYBOARD_RULE_PATH).exists()
+    std::fs::read_to_string(KEYBOARD_RULE_PATH).is_ok_and(|text| text == KEYBOARD_RULE)
 }
 
-/// Some keyboard of the user (not one of our virtual devices) can be read.
+/// Some keyboard of the user (not one of our virtual devices) can be read, and some mouse too
+/// when one is connected.
 pub fn keyboards_readable() -> bool {
+    let (_, keyboards) = readable("E:ID_INPUT_KEYBOARD=1");
+    let (mice, mice_readable) = readable("E:ID_INPUT_MOUSE=1");
+    keyboards && (!mice || mice_readable)
+}
+
+/// Whether the user has an evdev node udev marks with `flag` (not one of our virtual devices),
+/// and whether one of them can be read.
+fn readable(flag: &str) -> (bool, bool) {
     let Ok(dir) = std::fs::read_dir("/sys/class/input") else {
-        return false;
+        return (false, false);
     };
-    dir.flatten()
-        .filter(|e| {
-            e.file_name()
-                .to_str()
-                .is_some_and(|n| n.starts_with("event"))
-        })
-        .filter(|e| udev_flag(&e.path(), "E:ID_INPUT_KEYBOARD=1"))
-        .filter(|e| {
-            // Our own virtual keyboard is not one of the user's.
-            let phys = std::fs::read_to_string(e.path().join("device/phys")).unwrap_or_default();
-            !phys.starts_with(crate::OWN_PHYS)
-        })
-        .any(|e| std::fs::File::open(Path::new("/dev/input").join(e.file_name())).is_ok())
+    let mut found = false;
+    for e in dir.flatten() {
+        let is_event = e
+            .file_name()
+            .to_str()
+            .is_some_and(|n| n.starts_with("event"));
+        if !is_event || !udev_flag(&e.path(), flag) {
+            continue;
+        }
+        // Our own virtual keyboard and mouse are not the user's.
+        let phys = std::fs::read_to_string(e.path().join("device/phys")).unwrap_or_default();
+        if phys.starts_with(crate::OWN_PHYS) {
+            continue;
+        }
+        found = true;
+        if std::fs::File::open(Path::new("/dev/input").join(e.file_name())).is_ok() {
+            return (true, true);
+        }
+    }
+    (found, false)
 }
 
 /// Installs the rule with administrator rights: the system asks for the password (polkit).

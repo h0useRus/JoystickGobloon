@@ -1,39 +1,55 @@
 //! Modifiers window: name the buttons that, while held, switch the inputs to another layer of
-//! actions (see `gob_core::modifier`). A button is assigned by pressing it on a controller.
+//! actions (see `gob_core::modifier`). A button is assigned by pressing it: a controller's
+//! button, a keyboard key or a mouse button. Each modifier blocks its input (its own actions do
+//! not run, keys and clicks do not reach other programs) unless switched to pass it through.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::Receiver;
 
 use eframe::egui::{self, RichText};
 use gob_core::{Modifier, Profile};
 use gob_i18n::I18n;
-use gob_input::DeviceState;
+use gob_input::{DeviceState, InputEvent};
 
 use crate::style::{self, icon};
 
+/// A pressed input that can be a modifier.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Pressed {
+    pub device: String,
+    /// Lists a controller in the profile; empty for the keyboard and the mouse.
+    pub device_name: String,
+    /// `button` or `key`.
+    pub input_type: String,
+    pub input_id: String,
+}
+
 pub enum ModifierOp {
-    /// Adds a modifier on a button; `device_name` lists the device in the profile.
+    /// Adds a modifier on an input.
     Add {
         name: String,
-        device: String,
-        device_name: String,
-        button: u32,
+        input: Pressed,
     },
     Rename {
         old: String,
         new: String,
     },
-    SetButton {
+    SetInput {
         name: String,
-        device: String,
-        device_name: String,
-        button: u32,
+        input: Pressed,
+    },
+    PassThrough {
+        name: String,
+        on: bool,
     },
     Remove(String),
 }
 
 pub fn apply(p: &mut Profile, op: ModifierOp) {
     let list_device = |p: &mut Profile, device: &str, name: String| {
-        if !p.devices.iter().any(|d| d.id.eq_ignore_ascii_case(device)) {
+        if !gob_core::is_builtin_device(device)
+            && !p.devices.iter().any(|d| d.id.eq_ignore_ascii_case(device))
+        {
             p.devices.push(gob_core::Device {
                 id: device.into(),
                 name,
@@ -41,31 +57,25 @@ pub fn apply(p: &mut Profile, op: ModifierOp) {
         }
     };
     match op {
-        ModifierOp::Add {
-            name,
-            device,
-            device_name,
-            button,
-        } => {
-            list_device(p, &device, device_name);
+        ModifierOp::Add { name, input } => {
+            list_device(p, &input.device, input.device_name);
             p.add_modifier(Modifier {
                 name,
-                device_id: device,
-                input_type: "button".into(),
-                input_id: button.to_string(),
+                device_id: input.device,
+                input_type: input.input_type,
+                input_id: input.input_id,
+                pass_through: false,
             });
         }
         ModifierOp::Rename { old, new } => {
             p.rename_modifier(&old, new.trim());
         }
-        ModifierOp::SetButton {
-            name,
-            device,
-            device_name,
-            button,
-        } => {
-            list_device(p, &device, device_name);
-            p.set_modifier_input(&name, &device, "button", &button.to_string());
+        ModifierOp::SetInput { name, input } => {
+            list_device(p, &input.device, input.device_name);
+            p.set_modifier_input(&name, &input.device, &input.input_type, &input.input_id);
+        }
+        ModifierOp::PassThrough { name, on } => {
+            p.set_modifier_pass_through(&name, on);
         }
         ModifierOp::Remove(name) => {
             p.remove_modifier(&name);
@@ -87,6 +97,10 @@ pub struct ModifiersWindow {
     capture: Option<Capture>,
     /// Buttons already down when the capture started: only a new press counts.
     held: HashSet<(String, usize)>,
+    /// Keys and mouse buttons while capturing (from the press after the click that started it).
+    events: Option<Receiver<InputEvent>>,
+    /// The window's layer: a left click on it (cancelling the capture, say) is no modifier.
+    layer: Option<egui::LayerId>,
 }
 
 impl ModifiersWindow {
@@ -95,35 +109,44 @@ impl ModifiersWindow {
         ctx: &egui::Context,
         i18n: &I18n,
         profile: &Profile,
-        devices: &[DeviceState],
+        input: &gob_input::InputService,
         open: &mut bool,
     ) -> Vec<ModifierOp> {
         let mut ops = Vec::new();
+        let devices = input.devices();
         if let Some(capture) = self.capture.clone() {
             ctx.request_repaint();
-            if let Some((device, name, button)) = self.pressed(devices) {
+            let over_window = ctx
+                .input(|i| i.pointer.hover_pos())
+                .and_then(|pos| ctx.layer_id_at(pos))
+                .is_some_and(|l| Some(l) == self.layer);
+            if let Some(pressed) = self.pressed(&devices, over_window) {
                 let taken = profile
-                    .modifier_at(&device, "button", &button.to_string())
+                    .modifier_at(&pressed.device, &pressed.input_type, &pressed.input_id)
                     .is_some();
                 if !taken {
                     ops.push(match capture {
                         Capture::New => ModifierOp::Add {
                             name: next_name(profile),
-                            device,
-                            device_name: name,
-                            button,
+                            input: pressed,
                         },
-                        Capture::Reassign(modifier) => ModifierOp::SetButton {
+                        Capture::Reassign(modifier) => ModifierOp::SetInput {
                             name: modifier,
-                            device,
-                            device_name: name,
-                            button,
+                            input: pressed,
                         },
                     });
                 }
-                self.capture = None;
+                self.start(input, None);
             }
         }
+        let block_tip = |m: &Modifier| {
+            let system = gob_core::is_builtin_device(&m.device_id);
+            i18n.tr(if system && !gob_input::can_block_inputs() {
+                "modifiers-block-actions"
+            } else {
+                "modifiers-block"
+            })
+        };
         let title = i18n.tr("modifiers-edit");
         let window = egui::Window::new(&title)
             .collapsible(false)
@@ -131,12 +154,13 @@ impl ModifiersWindow {
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center());
         style::dialog_window(ctx, window, &title, open, |ui| {
+            self.layer = Some(ui.layer_id());
             if profile.modifiers.is_empty() {
                 ui.label(RichText::new(i18n.tr("modifiers-none")).weak());
                 ui.add_space(6.0);
             }
             egui::Grid::new("modifiers")
-                .num_columns(3)
+                .num_columns(4)
                 .spacing([8.0, 6.0])
                 .show(ui, |ui| {
                     for m in &profile.modifiers {
@@ -156,7 +180,7 @@ impl ModifiersWindow {
                         let caption = if waiting {
                             i18n.tr("modifiers-press")
                         } else {
-                            button_name(i18n, profile, devices, m)
+                            input_name(i18n, profile, &devices, m)
                         };
                         let button =
                             egui::Button::new(format!("{}  {caption}", icon::RADIO_BUTTON))
@@ -167,9 +191,20 @@ impl ModifiersWindow {
                             .clicked()
                         {
                             self.start(
-                                devices,
+                                input,
                                 (!waiting).then(|| Capture::Reassign(m.name.clone())),
                             );
+                        }
+                        let mut block = !m.pass_through;
+                        if ui
+                            .add(style::switch(&mut block, ""))
+                            .on_hover_text(block_tip(m))
+                            .changed()
+                        {
+                            ops.push(ModifierOp::PassThrough {
+                                name: m.name.clone(),
+                                on: !block,
+                            });
                         }
                         if style::icon_button(ui, true, icon::TRASH, &i18n.tr("modifiers-remove"))
                             .clicked()
@@ -188,23 +223,37 @@ impl ModifiersWindow {
                 format!("{}  {}", icon::PLUS, i18n.tr("modifiers-add"))
             };
             if ui.add(egui::Button::new(text).selected(waiting)).clicked() {
-                self.start(devices, (!waiting).then_some(Capture::New));
+                self.start(input, (!waiting).then_some(Capture::New));
+            }
+            if self.capture.is_some() {
+                ui.add_space(4.0);
+                ui.label(RichText::new(i18n.tr("modifiers-press-left")).weak());
             }
         });
         if !*open {
-            self.capture = None;
+            self.start(input, None);
         }
         ops
     }
 
-    /// Starts (or with `None` cancels) waiting for a button press.
-    fn start(&mut self, devices: &[DeviceState], capture: Option<Capture>) {
-        self.held = down(devices).collect();
+    /// Starts (or with `None` cancels) waiting for a press.
+    fn start(&mut self, input: &gob_input::InputService, capture: Option<Capture>) {
+        self.held = down(&input.devices()).collect();
+        self.events = capture.is_some().then(|| input.subscribe());
         self.capture = capture;
     }
 
-    /// The first button pressed since the capture started: device id, device name, button.
-    fn pressed(&mut self, devices: &[DeviceState]) -> Option<(String, String, u32)> {
+    /// The first button, key or mouse button pressed since the capture started; a left click
+    /// `over_window` does not count.
+    fn pressed(&mut self, devices: &[DeviceState], over_window: bool) -> Option<Pressed> {
+        if let Some(events) = &self.events
+            && let Some(pressed) = events
+                .try_iter()
+                .filter(|e| !(over_window && is_left_click(e)))
+                .find_map(|e| pressed_input(&e))
+        {
+            return Some(pressed);
+        }
         let now: HashSet<(String, usize)> = down(devices).collect();
         // A button let go and pressed again counts as a new press.
         self.held.retain(|b| now.contains(b));
@@ -214,8 +263,47 @@ impl ModifiersWindow {
             .find(|d| d.info.guid == guid)
             .map(|d| d.info.name.clone())
             .unwrap_or_default();
-        Some((guid, name, i as u32 + 1))
+        Some(Pressed {
+            device: guid,
+            device_name: name,
+            input_type: "button".into(),
+            input_id: (i + 1).to_string(),
+        })
     }
+}
+
+fn is_left_click(event: &InputEvent) -> bool {
+    let left = gob_core::MouseButton::Left.input_id();
+    matches!(*event, InputEvent::Mouse { button, .. } if u32::from(button) == left)
+}
+
+/// The keyboard key or mouse button an event presses (controller buttons come from the device
+/// states).
+fn pressed_input(event: &InputEvent) -> Option<Pressed> {
+    let (device, input_type, id) = match *event {
+        InputEvent::Key {
+            scan_code,
+            extended,
+            pressed: true,
+        } => {
+            let key = gob_core::Key {
+                scan_code,
+                extended,
+            };
+            (gob_core::KEYBOARD_GUID, "key", gob_core::key_input_id(key))
+        }
+        InputEvent::Mouse {
+            button,
+            pressed: true,
+        } => (gob_core::MOUSE_GUID, "button", u32::from(button)),
+        _ => return None,
+    };
+    Some(Pressed {
+        device: device.into(),
+        device_name: String::new(),
+        input_type: input_type.into(),
+        input_id: id.to_string(),
+    })
 }
 
 /// Pressed buttons of the physical controllers: (device id, 0-based button).
@@ -237,15 +325,93 @@ fn next_name(profile: &Profile) -> String {
         .unwrap_or_default()
 }
 
-/// "Device name: Button 2" for a modifier.
-fn button_name(i18n: &I18n, profile: &Profile, devices: &[DeviceState], m: &Modifier) -> String {
+/// "Device name: Button 2" for a modifier; "Keyboard: Left Ctrl", "Mouse: Back button".
+fn input_name(i18n: &I18n, profile: &Profile, devices: &[DeviceState], m: &Modifier) -> String {
+    let n: u32 = m.input_id.trim().parse().unwrap_or(0);
+    if m.device_id.eq_ignore_ascii_case(gob_core::KEYBOARD_GUID) {
+        let key = crate::key_capture::name(gob_core::key_from_input_id(n), i18n);
+        return format!("{}: {key}", i18n.tr("keyboard-device"));
+    }
+    if m.device_id.eq_ignore_ascii_case(gob_core::MOUSE_GUID) {
+        let button = gob_core::MouseButton::from_input_id(n)
+            .map(|b| i18n.tr(crate::macro_editor::mouse_key(b)))
+            .unwrap_or_else(|| n.to_string());
+        return format!("{}: {button}", i18n.tr("mouse-device"));
+    }
     let device = devices
         .iter()
         .find(|d| d.info.guid.eq_ignore_ascii_case(&m.device_id))
         .map(|d| d.info.name.trim().to_string())
         .or_else(|| profile.device_name(&m.device_id).map(String::from))
         .unwrap_or_else(|| m.device_id.clone());
-    let n: u32 = m.input_id.trim().parse().unwrap_or(0);
     let button = i18n.trf("vjoy-button-n", &[("n", n.into())]);
     format!("{device}: {button}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_and_mouse_buttons_become_modifier_inputs() {
+        let key = InputEvent::Key {
+            scan_code: 0x1D,
+            extended: true,
+            pressed: true,
+        };
+        let input = pressed_input(&key).unwrap();
+        assert_eq!(
+            (
+                input.device.as_str(),
+                input.input_type.as_str(),
+                input.input_id.as_str()
+            ),
+            (gob_core::KEYBOARD_GUID, "key", "285")
+        );
+        let back = InputEvent::Mouse {
+            button: 5,
+            pressed: true,
+        };
+        let input = pressed_input(&back).unwrap();
+        assert_eq!(
+            (
+                input.device.as_str(),
+                input.input_type.as_str(),
+                input.input_id.as_str()
+            ),
+            (gob_core::MOUSE_GUID, "button", "5")
+        );
+        let release = InputEvent::Mouse {
+            button: 5,
+            pressed: false,
+        };
+        assert!(pressed_input(&release).is_none());
+    }
+
+    #[test]
+    fn the_keyboard_and_the_mouse_are_not_listed_as_devices() {
+        let mut p = Profile::default();
+        let input = pressed_input(&InputEvent::Mouse {
+            button: 1,
+            pressed: true,
+        })
+        .unwrap();
+        apply(
+            &mut p,
+            ModifierOp::Add {
+                name: "M1".into(),
+                input,
+            },
+        );
+        assert!(p.devices.is_empty());
+        assert!(!p.modifiers[0].pass_through);
+        apply(
+            &mut p,
+            ModifierOp::PassThrough {
+                name: "M1".into(),
+                on: true,
+            },
+        );
+        assert!(p.modifiers[0].pass_through);
+    }
 }
