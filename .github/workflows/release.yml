@@ -48,6 +48,9 @@ jobs:
       - name: Rust toolchain
         run: rustup toolchain install && rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The shared UI crates follow gobloon-common-ui main, never a pinned commit.
+      - name: Latest shared UI
+        run: cargo update -p gob-ui -p gob-i18n
 
       # Same version as the Windows job: same script, commit and run number.
       - name: Version
@@ -102,6 +105,9 @@ jobs:
       - name: Rust toolchain
         run: rustup toolchain install && rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The shared UI crates follow gobloon-common-ui main, never a pinned commit.
+      - name: Latest shared UI
+        run: cargo update -p gob-ui -p gob-i18n
 
       - name: Version
         id: version

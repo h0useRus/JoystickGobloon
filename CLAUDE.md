@@ -6,8 +6,9 @@ no macOS): plans/LINUX_PLAN.md. Plans and roadmaps live in plans/ (finished ones
 branch (16.x) - read it for behavior. Work on ONE crate per session.
 
 ## Layout
-- gob-ui + gob-i18n live in the shared repo h0useRus/gobloon-common-ui (also used by Keyboard Gobloon), taken by git tag
-  in `[workspace.dependencies]` (now `v0.11.0`); move the tag on purpose. Local work on both: clone it to
+- gob-ui + gob-i18n live in the shared repo h0useRus/gobloon-common-ui (also used by Keyboard Gobloon and other apps), an
+  independent library: `[workspace.dependencies]` follow its `main` branch, never a tag or pinned version; CI and releases
+  run `cargo update -p gob-ui -p gob-i18n` first (locally too, to take its latest). Local work on both: clone it to
   `..\gobloon-common-ui`, rename the gitignored `.cargo/config.toml.off` to `config.toml` (a `[patch]` to its crates by
   path) and back when done; Cargo.lock changes while it is on, don't commit that. Its gallery example
   (`cargo run -p gob-ui --example gallery` there) shows every widget. egui upgrades start there; both apps move together.
