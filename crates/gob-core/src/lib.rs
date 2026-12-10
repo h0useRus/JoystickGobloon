@@ -44,7 +44,7 @@ pub use game::{
     Combo, ComboPart, GameBind, GameBindings, GameDevice, GameOutput, HatDirection, Press,
 };
 pub use logical::{
-    KEYBOARD_GUID, LOGICAL_DEVICE_GUID, LogicalInput, key_from_input_id, key_input_id,
+    KEYBOARD_GUID, LOGICAL_DEVICE_GUID, LogicalInput, MOUSE_GUID, key_from_input_id, key_input_id,
 };
 pub use modifier::{Layer, Modifier, Selection};
 pub use osc::{

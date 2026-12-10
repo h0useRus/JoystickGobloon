@@ -107,6 +107,10 @@ impl crate::platform::Injector for Injector {
 
     /// Current key state, like Gremlin's keyboard condition.
     fn key_pressed(&self, scan_code: u16, extended: bool) -> bool {
+        // A key kept from other programs (a modifier that blocks) is missing from Windows' state.
+        if gob_input::blocked_keys_held().contains(&(scan_code & 0xFF, extended)) {
+            return true;
+        }
         let vk = virtual_key(scan_code, extended);
         // SAFETY: plain query by virtual key, no pointers.
         vk != 0 && unsafe { GetAsyncKeyState(vk as i32) } < 0

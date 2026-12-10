@@ -1,4 +1,5 @@
-//! Physical game controller and keyboard input: DirectInput 8 on Windows, evdev on Linux.
+//! Physical game controller, keyboard and mouse button input: DirectInput 8 on Windows, evdev on
+//! Linux.
 //!
 //! Devices are identified by GUID-formatted ids: on Windows the DirectInput instance GUID, the
 //! same id Joystick Gremlin stores in profiles. A background thread reads every attached
@@ -16,6 +17,27 @@ pub use service::{
     Calibrations, DEFAULT_POLL_INTERVAL, InputHandle, InputService, MAX_DEBOUNCE_MS, MAX_JITTER,
     MAX_POLL_INTERVAL, MIN_POLL_INTERVAL, OscStatus,
 };
+
+/// Keeps keyboard keys (set 1 scan code, extended) and mouse buttons (ids as in
+/// [`InputEvent::Mouse`]) from other programs while they are reported here as usual; empty
+/// lists let everything through again. A key or button already down when it is blocked still
+/// reaches them when let go, and one blocked while down stays blocked until let go. Does
+/// nothing where [`can_block_inputs`] is false.
+pub fn block_inputs(keys: &[(u16, bool)], mouse_buttons: &[u8]) {
+    platform::keyboard::block(keys, mouse_buttons);
+}
+
+/// Keys (scan code, extended) held now that [`block_inputs`] kept from other programs: the
+/// system's own key state does not show them held, so key state readers add these.
+pub fn blocked_keys_held() -> Vec<(u16, bool)> {
+    platform::keyboard::blocked_held()
+}
+
+/// Whether [`block_inputs`] can keep keys and mouse buttons from other programs here (Windows'
+/// low-level hooks can; evdev input is read beside other programs).
+pub fn can_block_inputs() -> bool {
+    platform::keyboard::CAN_BLOCK
+}
 
 /// Number of DirectInput axis slots: X, Y, Z, Rx, Ry, Rz, Slider 0, Slider 1.
 pub const AXIS_SLOTS: usize = 8;
@@ -178,6 +200,13 @@ pub enum InputEvent {
         scan_code: u16,
         /// E0 prefix (right Ctrl/Alt, arrows, ...).
         extended: bool,
+        pressed: bool,
+    },
+    /// A mouse button went down or up; the wheel sends a press and a release per notch.
+    Mouse {
+        /// 1 = left, 2 = right, 3 = middle, 4 = forward, 5 = back, 6 = wheel up,
+        /// 7 = wheel down (gob-core's `MouseButton::input_id`).
+        button: u8,
         pressed: bool,
     },
     /// An OSC message arrived ([`InputService::set_osc`]).

@@ -364,6 +364,7 @@ impl DevicesView {
             .collect();
         let logical_name = i18n.tr("logical-device");
         let keyboard_name = i18n.tr("keyboard-device");
+        let mouse_name = i18n.tr("mouse-device");
         let voice_name = i18n.tr("voice-device");
         let events_name = i18n.tr("events-device");
         let osc_name = i18n.tr("osc-device");
@@ -402,12 +403,19 @@ impl DevicesView {
                     });
                 }
             }
-            // The keyboard (where keys can be inputs), voice commands, then the virtual
-            // (logical) device always last.
+            // The keyboard (where keys can be inputs), the mouse, voice commands, then the
+            // virtual (logical) device always last.
             if crate::platform::keyboard_bindings() {
                 tabs.push(Tab {
                     guid: gob_core::KEYBOARD_GUID,
                     name: &keyboard_name,
+                    live: None,
+                    alias: None,
+                    logical: false,
+                });
+                tabs.push(Tab {
+                    guid: gob_core::MOUSE_GUID,
+                    name: &mouse_name,
                     live: None,
                     alias: None,
                     logical: false,
@@ -448,11 +456,12 @@ impl DevicesView {
                 logical: true,
             });
         }
-        // Debug builds: JOYSTICK_GOBLOON_TAB=keyboard | voice | events | logical opens that tab at start
-        // (screenshots).
+        // Debug builds: JOYSTICK_GOBLOON_TAB=keyboard | mouse | voice | events | logical opens that tab
+        // at start (screenshots).
         if cfg!(debug_assertions) && self.selected.is_none() {
             let guid = match std::env::var("JOYSTICK_GOBLOON_TAB").as_deref() {
                 Ok("keyboard") => Some(gob_core::KEYBOARD_GUID),
+                Ok("mouse") => Some(gob_core::MOUSE_GUID),
                 Ok("voice") => Some(gob_core::VOICE_GUID),
                 Ok("events") => Some(gob_core::EVENTS_GUID),
                 Ok("osc") => Some(gob_core::OSC_GUID),
@@ -546,6 +555,7 @@ impl DevicesView {
                         let (glyph, hint) = match (t.live, t.alias) {
                             _ if t.logical => (icon::CPU, Some("logical-device-tip")),
                             _ if is_keyboard(t) => (icon::KEYBOARD, Some("keyboard-tip")),
+                            _ if is_mouse(t) => (icon::MOUSE, Some("mouse-tip")),
                             _ if is_voice(t) => (icon::MICROPHONE, Some("voice-tip")),
                             _ if is_events(t) => (icon::LIGHTNING, Some("events-tip")),
                             _ if is_osc(t) => (icon::BROADCAST, Some("osc-tip")),
@@ -714,6 +724,17 @@ impl DevicesView {
                 let key = (osc_kind(i.kind), i.id);
                 rows.entry(key).or_insert(Bound::None);
                 labels.insert(key, i.address.clone());
+            }
+        }
+        // Mouse buttons, always all of them.
+        if is_mouse(tab) {
+            for b in gob_core::MouseButton::ALL {
+                rows.entry((Kind::Button, b.input_id()))
+                    .or_insert(Bound::None);
+                labels.insert(
+                    (Kind::Button, b.input_id()),
+                    i18n.tr(crate::macro_editor::mouse_key(b)),
+                );
             }
         }
         // Profile events, always all of them.
@@ -1277,6 +1298,17 @@ impl DevicesView {
             }
             ui.separator();
         }
+        // The mouse is read with the keyboards: the same permission.
+        if is_mouse(tab) {
+            if let Some(done) = self.keyboard_access.banner(ui, i18n) {
+                self.keyboard_result = Some(done);
+            }
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.keyboard_access.remove_button(ui, i18n);
+                });
+            });
+        }
         if tab.logical {
             ui.horizontal_wrapped(|ui| {
                 for (ty, glyph, key, name) in [
@@ -1648,14 +1680,17 @@ impl DevicesView {
         }
 
         let Some(p) = profile else { return };
-        // A modifier only switches layers: nothing to bind.
+        // A modifier that blocks only switches layers: nothing to bind. One passed through
+        // keeps its own actions.
         if let Some(m) = p
             .profile
             .modifier_at(&device, input_type, &key.1.to_string())
         {
-            let text = i18n.trf("modifier-input", &[("name", m.name.clone().into())]);
+            let text = i18n.trf(modifier_text(m), &[("name", m.name.clone().into())]);
             ui.label(RichText::new(format!("{}  {text}", icon::LOCK_SIMPLE)).weak());
-            return;
+            if !m.pass_through {
+                return;
+            }
         }
         let layer = self.layer_chips(ui, i18n, &p.profile, tab, key, bound);
         let in_layer = |b: &'_ InputBinding| -> Vec<ActionConfig> {
@@ -2037,6 +2072,15 @@ enum Marker {
     Layers(String),
 }
 
+/// What a modifier's card says about it: whether its own actions run.
+fn modifier_text(m: &gob_core::Modifier) -> &'static str {
+    if m.pass_through {
+        "modifier-input-pass"
+    } else {
+        "modifier-input"
+    }
+}
+
 /// The modifier marker on a modifier's card, the layers icon on an input with layers.
 fn card_marker(
     i18n: &I18n,
@@ -2047,7 +2091,7 @@ fn card_marker(
 ) -> Option<Marker> {
     let device = tab.alias.unwrap_or(tab.guid);
     if let Some(m) = profile.modifier_at(device, input_type_name(key.0), &key.1.to_string()) {
-        let tip = i18n.trf("modifier-input", &[("name", m.name.clone().into())]);
+        let tip = i18n.trf(modifier_text(m), &[("name", m.name.clone().into())]);
         return Some(Marker::Modifier {
             name: m.name.clone(),
             tip,
@@ -2351,6 +2395,10 @@ fn is_voice(tab: &Tab) -> bool {
     tab.guid == gob_core::VOICE_GUID
 }
 
+fn is_mouse(tab: &Tab) -> bool {
+    tab.guid == gob_core::MOUSE_GUID
+}
+
 fn is_events(tab: &Tab) -> bool {
     tab.guid == gob_core::EVENTS_GUID
 }
@@ -2544,6 +2592,9 @@ fn down_owners(
 pub(crate) fn device_name(i18n: &I18n, profile: &Profile, guid: &str) -> String {
     if guid.eq_ignore_ascii_case(gob_core::KEYBOARD_GUID) {
         return i18n.tr("keyboard-device");
+    }
+    if guid.eq_ignore_ascii_case(gob_core::MOUSE_GUID) {
+        return i18n.tr("mouse-device");
     }
     if guid.eq_ignore_ascii_case(gob_core::LOGICAL_DEVICE_GUID) {
         return i18n.tr("logical-device");

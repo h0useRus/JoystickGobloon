@@ -1961,6 +1961,11 @@ fn layered_input(kind: &str, id: u32, configs: &[(&str, bool, &str)]) -> String 
 /// Axis 6: base -> axis 1, M1 additive -> 2, M2 additive -> 3, M1+M2 additive -> 4.
 /// Axis 7: base -> axis 1, M1 -> axis 4, both keep their value.
 fn modifier_rig() -> (Engine, Recorder) {
+    modifier_rig_with("")
+}
+
+/// [`modifier_rig`] with `attributes` added to M1.
+fn modifier_rig_with(attributes: &str) -> (Engine, Recorder) {
     let inputs = [
         layered_input(
             "button",
@@ -2012,7 +2017,7 @@ fn modifier_rig() -> (Engine, Recorder) {
     let xml = format!(
         r#"<profile app="Gobloon" version="1"><inputs>{inputs}</inputs><settings/><library>{library}</library>
         <modes><mode>Default</mode></modes><modifiers>
-        <modifier name="M1" device-id="{DEV}" input-type="button" input-id="30"/>
+        <modifier name="M1" device-id="{DEV}" input-type="button" input-id="30" {attributes}/>
         <modifier name="M2" device-id="{DEV}" input-type="button" input-id="31"/>
         </modifiers></profile>"#
     );
@@ -2056,6 +2061,52 @@ fn modifiers_choose_the_layer_of_a_button() {
     button(&mut e, &mut out, 5, true);
     button(&mut e, &mut out, 30, false);
     assert_eq!(out.0, [Out::Button(5, true)]);
+}
+
+#[test]
+fn a_passed_through_modifier_runs_its_bindings_in_the_other_layers() {
+    let (mut e, mut out) = modifier_rig_with(r#"pass-through="true""#);
+    // M1's own base binding runs, and it still chooses M1's layer for the others.
+    button(&mut e, &mut out, 30, true);
+    button(&mut e, &mut out, 4, true);
+    button(&mut e, &mut out, 4, false);
+    button(&mut e, &mut out, 30, false);
+    assert_eq!(
+        std::mem::take(&mut out.0),
+        [
+            Out::Button(9, true),
+            Out::Button(3, true),
+            Out::Button(3, false),
+            Out::Button(9, false)
+        ]
+    );
+    // Its base runs with M2 held as well (it has no layers of its own), and M1 still switches
+    // the others to M1+M2, which button 4 does not have.
+    button(&mut e, &mut out, 31, true);
+    button(&mut e, &mut out, 30, true);
+    button(&mut e, &mut out, 4, true);
+    button(&mut e, &mut out, 4, false);
+    button(&mut e, &mut out, 30, false);
+    assert_eq!(out.0, [Out::Button(9, true), Out::Button(9, false)]);
+}
+
+#[test]
+fn modifiers_that_block_keep_keys_and_mouse_buttons_from_other_programs() {
+    let xml = format!(
+        r#"<profile app="Gobloon" version="1"><inputs/><settings/><library/>
+        <modes><mode>Default</mode></modes><modifiers>
+        <modifier name="M1" device-id="{}" input-type="key" input-id="285"/>
+        <modifier name="M2" device-id="{}" input-type="button" input-id="5"/>
+        <modifier name="M3" device-id="{}" input-type="button" input-id="1" pass-through="true"/>
+        <modifier name="M4" device-id="{DEV}" input-type="button" input-id="3"/>
+        </modifiers></profile>"#,
+        gob_core::KEYBOARD_GUID,
+        gob_core::MOUSE_GUID,
+        gob_core::MOUSE_GUID
+    );
+    let e = Engine::new(&gob_gremlin::from_str(&xml).unwrap(), &HashMap::new());
+    // 285 = E0 1D, right Ctrl.
+    assert_eq!(e.blocked_inputs(), (vec![(0x1D, true)], vec![5]));
 }
 
 #[test]
