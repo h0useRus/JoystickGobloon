@@ -292,10 +292,18 @@ fn pressed_input(event: &InputEvent) -> Option<Pressed> {
             };
             (gob_core::KEYBOARD_GUID, "key", gob_core::key_input_id(key))
         }
+        // A wheel notch is never held: it cannot choose a layer (and scrolling the window while
+        // waiting must not make one).
         InputEvent::Mouse {
             button,
             pressed: true,
-        } => (gob_core::MOUSE_GUID, "button", u32::from(button)),
+        } if !matches!(
+            gob_core::MouseButton::from_input_id(u32::from(button)),
+            Some(gob_core::MouseButton::WheelUp | gob_core::MouseButton::WheelDown)
+        ) =>
+        {
+            (gob_core::MOUSE_GUID, "button", u32::from(button))
+        }
         _ => return None,
     };
     Some(Pressed {
@@ -386,6 +394,14 @@ mod tests {
             pressed: false,
         };
         assert!(pressed_input(&release).is_none());
+        let wheel = InputEvent::Mouse {
+            button: 6,
+            pressed: true,
+        };
+        assert!(
+            pressed_input(&wheel).is_none(),
+            "a wheel notch is no modifier"
+        );
     }
 
     #[test]

@@ -27,6 +27,12 @@ pub fn block_inputs(keys: &[(u16, bool)], mouse_buttons: &[u8]) {
     platform::keyboard::block(keys, mouse_buttons);
 }
 
+/// Keys (scan code, extended) held now that [`block_inputs`] kept from other programs: the
+/// system's own key state does not show them held, so key state readers add these.
+pub fn blocked_keys_held() -> Vec<(u16, bool)> {
+    platform::keyboard::blocked_held()
+}
+
 /// Whether [`block_inputs`] can keep keys and mouse buttons from other programs here (Windows'
 /// low-level hooks can; evdev input is read beside other programs).
 pub fn can_block_inputs() -> bool {

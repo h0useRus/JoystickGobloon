@@ -26,6 +26,10 @@ pub const CAN_BLOCK: bool = false;
 
 pub fn block(_keys: &[(u16, bool)], _mouse: &[u8]) {}
 
+pub fn blocked_held() -> Vec<(u16, bool)> {
+    Vec::new()
+}
+
 /// The virtual devices Joystick Gobloon creates (gob-virtual's joysticks and gamepads,
 /// gob-engine's keyboard and mouse; their `phys` starts with gob-uinput's `OWN_PHYS`): their
 /// keys are not input, and they are our output, not controllers (`DeviceInfo::own`).
@@ -134,10 +138,12 @@ fn run(sink: &KeySink, mouse: &MouseSink, stop: &AtomicBool) {
                 };
                 for e in &buf[..count] {
                     if e.type_ == EV_REL && e.code == REL_WHEEL && e.value != 0 {
-                        // A notch: a press and its release.
+                        // A press and its release per notch (a fast turn reports several).
                         let button = if e.value > 0 { 6 } else { 7 };
-                        mouse(button, true);
-                        mouse(button, false);
+                        for _ in 0..e.value.unsigned_abs().clamp(1, 10) {
+                            mouse(button, true);
+                            mouse(button, false);
+                        }
                         continue;
                     }
                     // 2 = auto-repeat.

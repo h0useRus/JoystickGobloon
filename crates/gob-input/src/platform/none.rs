@@ -74,4 +74,8 @@ pub(crate) mod keyboard {
     }
 
     pub fn block(_keys: &[(u16, bool)], _mouse: &[u8]) {}
+
+    pub fn blocked_held() -> Vec<(u16, bool)> {
+        Vec::new()
+    }
 }

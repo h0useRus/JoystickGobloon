@@ -7,6 +7,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 
 /// Whether one key is held: one state query instead of every key's.
 pub(super) fn is_held(key: Key) -> bool {
+    // A key kept from other programs (a modifier that blocks) is missing from Windows' state.
+    if gob_input::blocked_keys_held().contains(&(key.scan_code & 0xFF, key.extended)) {
+        return true;
+    }
     let prefix = if key.extended { 0xE000 } else { 0 };
     // SAFETY: plain value conversion.
     let vk = unsafe { MapVirtualKeyW(u32::from(key.scan_code) | prefix, MAPVK_VSC_TO_VK_EX) };
@@ -33,6 +37,16 @@ pub(super) fn held() -> Vec<Key> {
         }
         let Some(key) = scan_code(vk as u32) else {
             continue;
+        };
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    // Keys kept from other programs (modifiers that block) are missing from Windows' state.
+    for (scan_code, extended) in gob_input::blocked_keys_held() {
+        let key = Key {
+            scan_code,
+            extended,
         };
         if !keys.contains(&key) {
             keys.push(key);

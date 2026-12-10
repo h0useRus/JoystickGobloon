@@ -74,6 +74,16 @@ mod imp {
         b.mouse = mouse.to_vec();
     }
 
+    /// Keys held now whose presses were kept from other programs: Windows' own key state
+    /// (GetAsyncKeyState) never saw them go down.
+    pub fn blocked_held() -> Vec<(u16, bool)> {
+        BLOCKED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys_down
+            .clone()
+    }
+
     /// Whether a press or release goes no further. A press is kept when its input is blocked
     /// (and remembered, so its release is kept too); a release when its press was kept.
     fn swallow<T: PartialEq + Copy>(
@@ -173,9 +183,16 @@ mod imp {
                 if let Some(Ok(guard)) = STATE.get().map(|m| m.lock())
                     && let Some(state) = guard.as_ref()
                 {
-                    (state.mouse)(button, pressed);
                     if wheel {
-                        (state.mouse)(button, false);
+                        // A press and its release per notch (WHEEL_DELTA = 120); a fast turn
+                        // reports several in one message, smooth wheels less than one.
+                        let delta = ((info.mouseData >> 16) as u16 as i16).unsigned_abs();
+                        for _ in 0..(delta / 120).clamp(1, 10) {
+                            (state.mouse)(button, true);
+                            (state.mouse)(button, false);
+                        }
+                    } else {
+                        (state.mouse)(button, pressed);
                     }
                 }
                 let b = BLOCKED.lock().unwrap_or_else(|e| e.into_inner());
@@ -293,4 +310,4 @@ mod imp {
     }
 }
 
-pub use imp::{Hook, block, start};
+pub use imp::{Hook, block, blocked_held, start};
