@@ -1585,6 +1585,13 @@ impl DevicesView {
         };
         // Axes and hats can also run actions as a button.
         let as_button = matches!(behavior, InputType::Axis | InputType::Hat);
+        // The lane editor takes buttons and inputs that only fire; axes and hats keep the list.
+        let lane_shape = match key.0 {
+            Kind::Voice | Kind::Event => Some(gob_core::lanes::Shape::Once),
+            _ if behavior == InputType::Button => Some(gob_core::lanes::Shape::Button),
+            _ => None,
+        };
+        let lane_input = format!("{device}/{input_type}/{}/{mode}", key.1);
         let button_sequence = |layer: &Layer| {
             VirtualButton::default_for(behavior).map(|button| Op::AddButtonSequence {
                 device: device.clone(),
@@ -1888,28 +1895,32 @@ impl DevicesView {
                         Kind::Key | Kind::Combo | Kind::Voice | Kind::Event => InputType::Button,
                         _ => cfg.behavior(),
                     };
-                    // The lane editor takes buttons and inputs that only fire; axes and hats,
-                    // and trees that do not fit lanes, keep the list.
-                    let shape = match key.0 {
-                        Kind::Voice | Kind::Event => Some(gob_core::lanes::Shape::Once),
-                        _ if editor.behavior == InputType::Button && !as_button => {
-                            Some(gob_core::lanes::Shape::Button)
-                        }
-                        _ => None,
+                    let place = crate::lanes_view::Place::Own {
+                        root: &cfg.root_action,
+                        parent: mode_parent(&p.profile, &b.mode),
+                        unbind: Op::Unbind {
+                            device: b.device_id.clone(),
+                            input_type: b.input_type.clone(),
+                            input_id: b.input_id.clone(),
+                            mode: b.mode.clone(),
+                            layer: layer.clone(),
+                        },
                     };
-                    let in_lanes = match (self.lanes.as_deref_mut(), shape) {
-                        (Some(lanes), Some(shape)) if configs.len() == 1 => {
-                            let color = p
-                                .profile
-                                .modes
-                                .iter()
-                                .find(|m| m.name == b.mode)
-                                .and_then(|m| m.color)
-                                .map(|[r, g, b]| egui::Color32::from_rgb(r, g, b));
-                            lanes.show(ui, &mut editor, &cfg.root_action, shape, color)
-                        }
-                        _ => false,
-                    };
+                    let in_lanes = configs.len() == 1
+                        && match (self.lanes.as_deref_mut(), lane_shape) {
+                            (Some(lanes), Some(shape)) => {
+                                let shown = lanes_shown(
+                                    &p.profile,
+                                    &mode,
+                                    shape,
+                                    &lane_input,
+                                    &self.vjoy_names,
+                                    ui,
+                                );
+                                lanes.show(ui, &mut editor, &shown, place)
+                            }
+                            _ => false,
+                        };
                     if !in_lanes {
                         editor.container(ui, &cfg.root_action, "actions", 0);
                     }
@@ -1931,13 +1942,61 @@ impl DevicesView {
                     ))
                     .weak(),
                 );
-                for cfg in &in_layer(b) {
-                    action_tree(ui, index, &cfg.root_action, 0);
-                }
-                ui.add_space(6.0);
-                let text = format!("{}  {}", icon::PENCIL_SIMPLE, i18n.tr("edit-override"));
-                if ui.button(text).clicked() {
-                    ops.push(bind(None, &layer));
+                let configs = in_layer(b);
+                let in_lanes = configs.len() == 1
+                    && match (self.lanes.as_deref_mut(), lane_shape) {
+                        (Some(lanes), Some(shape)) => {
+                            let root = &configs[0].root_action;
+                            let shown = lanes_shown(
+                                &p.profile,
+                                &mode,
+                                shape,
+                                &lane_input,
+                                &self.vjoy_names,
+                                ui,
+                            );
+                            let place = crate::lanes_view::Place::Inherited {
+                                root,
+                                from: &b.mode,
+                                color: mode_color(&p.profile, &b.mode, ui),
+                                take: bind(Some(take_over(&p.profile, root, behavior)), &layer),
+                            };
+                            let mut editor = Editor {
+                                profile: &p.profile,
+                                i18n,
+                                ops,
+                                behavior,
+                                vjoy,
+                                gamepads: &self.gamepads,
+                                max_gamepads: self.max_gamepads,
+                                inputs,
+                                input: Some((&device, key.1)),
+                                place: Some((&mode, &layer)),
+                                roots: vec![root.as_str()],
+                                leds: &self.leds,
+                                experimental: self.experimental,
+                                voice_on: self.voice_on,
+                                osc_on: self.osc_on,
+                                monotonic_curves: self.monotonic_curves,
+                                curve_right_click_invert: self.curve_right_click_invert,
+                                curve_presets: &self.curve_presets,
+                                voice_links: Default::default(),
+                                use_counts: Default::default(),
+                                lane: None,
+                            };
+                            lanes.show(ui, &mut editor, &shown, place)
+                        }
+                        _ => false,
+                    };
+                if !in_lanes {
+                    for cfg in &configs {
+                        action_tree(ui, index, &cfg.root_action, 0);
+                    }
+                    ui.add_space(6.0);
+                    let text = format!("{}  {}", icon::PENCIL_SIMPLE, i18n.tr("edit-override"));
+                    if ui.button(text).clicked() {
+                        ops.push(bind(None, &layer));
+                    }
                 }
             }
             _ => {
@@ -1965,12 +2024,31 @@ impl DevicesView {
                     use_counts: Default::default(),
                     lane: None,
                 };
-                ui.horizontal(|ui| {
-                    editor.add_menu(ui, None, |kind| bind(Some(kind), &layer));
-                    if as_button && add_sequence_clicked(ui, i18n) {
-                        editor.ops.extend(button_sequence(&layer));
+                let in_lanes = match (self.lanes.as_deref_mut(), lane_shape) {
+                    (Some(lanes), Some(shape)) => {
+                        let shown = lanes_shown(
+                            &p.profile,
+                            &mode,
+                            shape,
+                            &lane_input,
+                            &self.vjoy_names,
+                            ui,
+                        );
+                        let place = crate::lanes_view::Place::Unbound {
+                            bind: bind(None, &layer),
+                        };
+                        lanes.show(ui, &mut editor, &shown, place)
                     }
-                });
+                    _ => false,
+                };
+                if !in_lanes {
+                    ui.horizontal(|ui| {
+                        editor.add_menu(ui, None, |kind| bind(Some(kind), &layer));
+                        if as_button && add_sequence_clicked(ui, i18n) {
+                            editor.ops.extend(button_sequence(&layer));
+                        }
+                    });
+                }
             }
         }
     }
@@ -2229,7 +2307,63 @@ pub(crate) fn binding_descriptions(
 
 /// The chip's tooltip: the action's name, plus the target of a vJoy mapping
 /// (e.g. "Map to virtual stick: JoyGob 1 A2") or the text of a description.
-fn chip_text(i18n: &I18n, a: &Action, vjoy_names: &HashMap<u32, String>) -> String {
+/// The parent of mode `mode`, if it has one.
+fn mode_parent<'a>(profile: &'a Profile, mode: &str) -> Option<&'a str> {
+    profile
+        .modes
+        .iter()
+        .find(|m| m.name == mode)
+        .and_then(|m| m.parent.as_deref())
+}
+
+/// A mode's colour, the accent when it has none.
+fn mode_color(profile: &Profile, mode: &str, ui: &egui::Ui) -> egui::Color32 {
+    profile
+        .modes
+        .iter()
+        .find(|m| m.name == mode)
+        .and_then(|m| m.color)
+        .map_or_else(
+            || style::accent(ui),
+            |[r, g, b]| egui::Color32::from_rgb(r, g, b),
+        )
+}
+
+/// What the lane editor draws for the shown input.
+fn lanes_shown<'a>(
+    profile: &Profile,
+    mode: &'a str,
+    shape: gob_core::lanes::Shape,
+    input: &str,
+    vjoy_names: &'a HashMap<u32, String>,
+    ui: &egui::Ui,
+) -> crate::lanes_view::Shown<'a> {
+    crate::lanes_view::Shown {
+        input: input.to_string(),
+        shape,
+        mode,
+        color: mode_color(profile, mode, ui),
+        vjoy_names,
+    }
+}
+
+/// Copies of an inherited binding's actions, to make them the shown mode's own.
+fn take_over(profile: &Profile, root: &str, behavior: InputType) -> crate::action_editor::AddKind {
+    let tops = profile
+        .action(root)
+        .map(|a| a.children("actions"))
+        .unwrap_or_default();
+    let actions = profile.subtree(&tops);
+    crate::action_editor::AddKind::Paste(std::sync::Arc::new(crate::action_editor::Clip {
+        tops,
+        actions,
+        behavior,
+        names: String::new(),
+        marker: String::new(),
+    }))
+}
+
+pub(crate) fn chip_text(i18n: &I18n, a: &Action, vjoy_names: &HashMap<u32, String>) -> String {
     let key = format!("kind-{}", a.kind);
     let name = i18n.tr(&key);
     let name = if name == key { a.kind.clone() } else { name };

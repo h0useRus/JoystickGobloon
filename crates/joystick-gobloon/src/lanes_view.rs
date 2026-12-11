@@ -1,129 +1,228 @@
-//! The lane editor ("When / What"), switched on in Settings > Appearance: a button's actions
-//! sorted into lanes by when they run (press, release, while held, short, long, single,
-//! double), a When bar to switch moments on and off, and one lane for inputs that only fire
-//! (voice commands, events). It draws the same cards as the classic editor (with the lane in
-//! place of the activation and a How to send row) and edits through the same [`Op`]s, so the
-//! two can be swapped at any time. Trees that do not fit lanes keep the classic list.
+//! The lane editor ("When / What"), switched on in Settings > Appearance, laid out like the
+//! prototype of issue #164: a When bar of moments (press, release, while held, short, long,
+//! single, double) whose lanes hold the actions, each lane with its "Add to" menu; inputs that
+//! only fire (voice commands, events) get one lane. Cards are compact (kind tag, title,
+//! summary), outputs pick their type with chips and their How to send with chips that say why
+//! a mode does not fit. Inherited inputs show their parent mode's lanes read-only with
+//! "Override"; own ones in a child mode offer "Use <parent>'s again". Edits are the same
+//! [`Op`]s as the classic editor's, so the two can be swapped at any time.
 //!
 //! Nothing is cached: each frame reads only the shown input's root and its children
 //! ([`classify`]), and the state is dropped when the setting goes off.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use eframe::egui::{self, RichText};
+use eframe::egui::{self, Color32, RichText, Sense};
 use gob_core::lanes::{Lane, LaneItems, LaneView, Shape, Timed, classify};
+use gob_core::{Action, ActionKind, InputType, NewAction};
 
-use crate::action_editor::{AddKind, Editor, LaneCard, Op, lane_icon};
+use crate::action_editor::{AddKind, Editor, LaneCard, Op, kind_name};
 use crate::style::{self, icon};
+
+/// Where the shown input's actions come from.
+pub enum Place<'a> {
+    /// Its own actions in the shown mode; `parent` = the mode's parent, which "Use <parent>'s
+    /// again" (`unbind`) goes back to.
+    Own {
+        root: &'a str,
+        parent: Option<&'a str>,
+        unbind: Op,
+    },
+    /// Inherited from mode `from` (its `color`); `take` makes them the mode's own.
+    Inherited {
+        root: &'a str,
+        from: &'a str,
+        color: Color32,
+        take: Op,
+    },
+    /// No actions yet: the first one added binds the input (`bind`, without an action).
+    Unbound { bind: Op },
+}
 
 #[derive(Default)]
 pub struct LanesState {
-    /// Moments switched on while their lane is still empty: (root action, lane).
+    /// Moments switched on while their lane is still empty: (input, lane).
     opened: HashSet<(String, Lane)>,
-    /// A moment whose lane has actions is being switched off: (root, lane, how many), asked
-    /// first.
-    confirm: Option<(String, Lane, usize)>,
+    /// A moment whose lane has actions is being switched off: (root, input, lane, how many),
+    /// asked first.
+    confirm: Option<(String, String, Lane, usize)>,
+}
+
+/// What the lanes are drawn for.
+pub struct Shown<'a> {
+    /// Identifies the input (device, input, mode, layer) for the moments switched on.
+    pub input: String,
+    pub shape: Shape,
+    /// The shown mode and its colour (the accent when it has none).
+    pub mode: &'a str,
+    pub color: Color32,
+    /// Names of the virtual joysticks, for the cards' summaries.
+    pub vjoy_names: &'a HashMap<u32, String>,
 }
 
 impl LanesState {
-    /// Draws `root`'s actions as lanes, marked in the mode's `color` (none = the accent).
-    /// False when they do not fit lanes: the caller draws the classic list instead (a note says
-    /// why).
+    /// Draws the input's actions as lanes. False when they do not fit lanes: the caller draws
+    /// the classic list instead (a note says why).
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         editor: &mut Editor,
-        root: &str,
-        shape: Shape,
-        color: Option<egui::Color32>,
+        shown: &Shown,
+        place: Place,
     ) -> bool {
-        let profile = editor.profile;
         let i18n = editor.i18n;
-        let view = classify(profile, root, shape);
+        let root = match &place {
+            Place::Own { root, .. } | Place::Inherited { root, .. } => Some(*root),
+            Place::Unbound { .. } => None,
+        };
+        let view = match root {
+            Some(root) => classify(editor.profile, root, shown.shape),
+            None => empty_view(shown.shape),
+        };
         let LaneView::Lanes { timed, lanes, .. } = &view else {
             ui.label(RichText::new(format!("{}  {}", icon::INFO, i18n.tr("lane-custom"))).weak())
                 .on_hover_text(i18n.tr("lane-custom-tip"));
             return false;
         };
-        let pattern = matches!(timed, Some((_, Timed::Pattern)));
-        if shape == Shape::Button {
-            self.when_bar(ui, editor, root, lanes, pattern);
-            ui.add_space(4.0);
+        let (locked, color) = match &place {
+            Place::Inherited { color, .. } => (true, *color),
+            _ => (false, shown.color),
+        };
+        match &place {
+            Place::Inherited {
+                from, color, take, ..
+            } => {
+                banner(ui, editor, shown.mode, from, *color, take.clone());
+            }
+            Place::Own {
+                parent: Some(parent),
+                unbind,
+                ..
+            } => own_row(ui, editor, shown.mode, parent, shown.color, unbind.clone()),
+            _ => {}
+        }
+        match shown.shape {
+            Shape::Button => {
+                self.when_bar(ui, editor, root, &shown.input, lanes, timed, locked, color);
+            }
+            Shape::Once => note(ui, &i18n.tr("lane-once-note")),
+            Shape::Value => {}
         }
         let first_op = editor.ops.len();
-        let shown: Vec<&LaneItems> = lanes
+        let open: Vec<&LaneItems> = lanes
             .iter()
             .filter(|l| {
-                shape != Shape::Button
+                shown.shape != Shape::Button
                     || !l.items.is_empty()
-                    || self.opened.contains(&(root.to_string(), l.lane))
+                    || self.opened.contains(&(shown.input.clone(), l.lane))
             })
             .collect();
-        if shown.is_empty() {
-            ui.label(RichText::new(i18n.tr("lane-none")).weak());
+        if open.is_empty() {
+            note(ui, &i18n.tr("lane-none"));
         }
-        for items in shown {
-            lane(ui, editor, root, items, shape == Shape::Button, color);
-            ui.add_space(4.0);
+        for items in open {
+            let make: Box<dyn Fn(AddKind) -> Op> = match (&place, root) {
+                (Place::Unbound { bind }, _) => {
+                    let (bind, lane) = (bind.clone(), items.lane);
+                    Box::new(move |action| Op::BindToLane {
+                        bind: Box::new(bind.clone()),
+                        lane,
+                        action,
+                    })
+                }
+                (_, Some(root)) => {
+                    let (root, lane) = (root.to_string(), items.lane);
+                    Box::new(move |action| Op::AddToLane {
+                        root: root.clone(),
+                        lane,
+                        action,
+                    })
+                }
+                _ => continue,
+            };
+            let timer = timed.as_ref().map(|(id, t)| (id.as_str(), *t));
+            ui.add_enabled_ui(!locked, |ui| {
+                lane(ui, editor, root, items, timer, shown, color, locked, make);
+            });
         }
         // An action removed from a timed lane: the timer may turn back or go.
-        let timer = timed.as_ref().map(|t| t.0.as_str());
-        let removed = editor.ops[first_op..]
-            .iter()
-            .any(|op| matches!(op, Op::Remove { parent, .. } if Some(parent.as_str()) == timer));
-        if removed {
-            editor.ops.push(Op::TidyLanes(root.to_string()));
+        if let (Some(root), Some((timer, _))) = (root, timed) {
+            let removed = editor.ops[first_op..]
+                .iter()
+                .any(|op| matches!(op, Op::Remove { parent, .. } if parent == timer));
+            if removed {
+                editor.ops.push(Op::TidyLanes(root.to_string()));
+            }
         }
         self.confirm_dialog(ui.ctx(), editor);
         true
     }
 
-    /// One icon per moment: on = its lane is shown.
+    /// The When bar: one chip per moment; on = its lane is shown.
+    #[allow(clippy::too_many_arguments)]
     fn when_bar(
         &mut self,
         ui: &mut egui::Ui,
         editor: &mut Editor,
-        root: &str,
+        root: Option<&str>,
+        input: &str,
         lanes: &[LaneItems],
-        pattern: bool,
+        timed: &Option<(String, Timed)>,
+        locked: bool,
+        color: Color32,
     ) {
         let i18n = editor.i18n;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(icon::CLOCK).size(style::ICON_SIZE))
-                .on_hover_text(i18n.tr("lane-when-tip"));
-            for lane in Lane::BUTTON {
-                let name = i18n.tr(&format!("lane-{}", lane.name()));
-                let tip = format!("{name}\n{}", i18n.tr(&format!("lane-{}-tip", lane.name())));
-                // With all of short, long, single and double, single also takes short presses.
-                if pattern && lane == Lane::Short {
-                    ui.add_enabled_ui(false, |ui| {
-                        style::icon_toggle(ui, true, lane_icon(lane), &tip)
-                            .on_disabled_hover_text(i18n.tr("lane-short-in-single"));
-                    });
-                    continue;
-                }
-                let count = lanes
-                    .iter()
-                    .find(|l| l.lane == lane)
-                    .map_or(0, |l| l.items.len());
-                let key = (root.to_string(), lane);
-                let on = count > 0 || self.opened.contains(&key);
-                if style::icon_toggle(ui, on, lane_icon(lane), &tip).clicked() {
-                    if !on {
-                        self.opened.insert(key);
-                    } else if count > 0 {
-                        self.confirm = Some((root.to_string(), lane, count));
+        let pattern = matches!(timed, Some((_, Timed::Pattern)));
+        section(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon::CLOCK).size(style::ICON_SIZE).weak());
+                ui.label(RichText::new(i18n.tr("lane-when")).strong());
+                ui.label(RichText::new(i18n.tr("lane-when-tip")).small().weak());
+            });
+            ui.horizontal_wrapped(|ui| {
+                for lane in Lane::BUTTON {
+                    let name = i18n.tr(&format!("lane-{}", lane.name()));
+                    let count = lanes
+                        .iter()
+                        .find(|l| l.lane == lane)
+                        .map_or(0, |l| l.items.len());
+                    let key = (input.to_string(), lane);
+                    // With short, long, single and double together, single takes short presses.
+                    if pattern && lane == Lane::Short {
+                        chip(ui, true, false, &name, color)
+                            .on_hover_text(i18n.tr("lane-short-in-single"));
+                        continue;
+                    }
+                    let on = count > 0 || self.opened.contains(&key);
+                    let r = chip(ui, on, !locked, &name, color);
+                    let r = if locked {
+                        r.on_hover_text(i18n.tr("lane-locked"))
                     } else {
-                        self.opened.remove(&key);
+                        r.on_hover_text(i18n.tr(&format!("lane-{}-tip", lane.name())))
+                    };
+                    if r.clicked() {
+                        match (on, count, root) {
+                            (false, ..) => {
+                                self.opened.insert(key);
+                            }
+                            (true, 0, _) => {
+                                self.opened.remove(&key);
+                            }
+                            (true, n, Some(root)) => {
+                                self.confirm = Some((root.into(), input.into(), lane, n));
+                            }
+                            (true, _, None) => {}
+                        }
                     }
                 }
-            }
+            });
         });
+        ui.add_space(4.0);
     }
 
     /// Switching off a moment with actions removes them: asked first.
     fn confirm_dialog(&mut self, ctx: &egui::Context, editor: &mut Editor) {
-        let Some((root, lane, count)) = self.confirm.clone() else {
+        let Some((root, input, lane, count)) = self.confirm.clone() else {
             return;
         };
         let i18n = editor.i18n;
@@ -148,7 +247,7 @@ impl LanesState {
         }
         match answer {
             Some(0) => {
-                self.opened.remove(&(root.clone(), lane));
+                self.opened.remove(&(input, lane));
                 editor.ops.push(Op::ClearLane { root, lane });
                 self.confirm = None;
             }
@@ -158,86 +257,511 @@ impl LanesState {
     }
 }
 
-/// A lane: its header with the Add menu, then its actions' cards.
-fn lane(
+/// The lanes of an input with no actions yet: all of a button's, or its one lane.
+fn empty_view(shape: Shape) -> LaneView {
+    let lanes = match shape {
+        Shape::Button => Lane::BUTTON.to_vec(),
+        Shape::Once => vec![Lane::Once],
+        Shape::Value => vec![Lane::Value],
+    };
+    LaneView::Lanes {
+        root: String::new(),
+        timed: None,
+        lanes: lanes
+            .into_iter()
+            .map(|lane| LaneItems {
+                lane,
+                parent: String::new(),
+                group: "",
+                items: Vec::new(),
+            })
+            .collect(),
+    }
+}
+
+/// A rounded chip with a caption: filled with `color` while on, struck through while off.
+pub fn chip(
+    ui: &mut egui::Ui,
+    on: bool,
+    enabled: bool,
+    text: &str,
+    color: Color32,
+) -> egui::Response {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+    let height = ui.spacing().interact_size.y + 6.0;
+    let size = egui::vec2(galley.size().x + 20.0, height.max(galley.size().y + 8.0));
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, text));
+    if ui.is_rect_visible(rect) {
+        let v = ui.visuals();
+        let hovered = enabled && response.hovered();
+        let (fill, stroke, fg) = if !enabled && !on {
+            (
+                Color32::TRANSPARENT,
+                v.widgets.noninteractive.bg_stroke.color,
+                v.weak_text_color(),
+            )
+        } else if on {
+            let fill = if enabled {
+                color
+            } else {
+                color.gamma_multiply(0.45)
+            };
+            (fill, fill, on_color(fill))
+        } else {
+            let stroke = if hovered {
+                color
+            } else {
+                v.widgets.inactive.bg_stroke.color
+            };
+            (v.extreme_bg_color, stroke, v.text_color())
+        };
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            style::RADIUS,
+            fill,
+            egui::Stroke::new(1.0, stroke),
+            egui::StrokeKind::Inside,
+        );
+        let at = rect.center() - galley.size() / 2.0;
+        if !enabled && !on {
+            let y = rect.center().y;
+            let line = [egui::pos2(at.x, y), egui::pos2(at.x + galley.size().x, y)];
+            painter.line_segment(line, egui::Stroke::new(1.0, fg));
+        }
+        painter.galley(at, galley, fg);
+    }
+    response
+}
+
+/// Dark text on light fills, light on dark.
+fn on_color(fill: Color32) -> Color32 {
+    let l = 0.299 * f32::from(fill.r()) + 0.587 * f32::from(fill.g()) + 0.114 * f32::from(fill.b());
+    if l > 140.0 {
+        Color32::from_rgb(16, 19, 12)
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// A panel inside the editor: the When bar, a lane.
+fn section<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(style::RADIUS)
+        .inner_margin(egui::Margin::symmetric(14, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
+/// A quiet line of explanation in a box of its own.
+fn note(ui: &mut egui::Ui, text: &str) {
+    egui::Frame::new()
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(style::RADIUS)
+        .inner_margin(egui::Margin::symmetric(14, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(text).weak());
+        });
+    ui.add_space(4.0);
+}
+
+/// "Inherited from mode X": what it means, and the button that takes the actions over.
+fn banner(
     ui: &mut egui::Ui,
     editor: &mut Editor,
-    root: &str,
-    items: &LaneItems,
-    movable: bool,
-    color: Option<egui::Color32>,
+    mode: &str,
+    from: &str,
+    color: Color32,
+    take: Op,
 ) {
     let i18n = editor.i18n;
-    let accent = color.unwrap_or_else(|| style::accent(ui));
-    let name = i18n.tr(&format!("lane-{}", items.lane.name()));
-    let frame = egui::Frame::new()
-        .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.5)))
+    egui::Frame::new()
+        .fill(color.gamma_multiply(0.12))
+        .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.5)))
         .corner_radius(style::RADIUS)
-        .inner_margin(8);
-    frame.show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(lane_icon(items.lane))
-                    .size(style::ICON_SIZE)
-                    .color(accent),
-            );
-            ui.label(RichText::new(&name).strong())
-                .on_hover_text(i18n.tr(&format!("lane-{}-tip", items.lane.name())));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                editor.lane = Some(LaneCard {
-                    lane: items.lane,
-                    pos: 0,
-                    prev: None,
-                    next: None,
-                    movable: false,
+        .inner_margin(egui::Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(icon::LINK)
+                        .size(style::ICON_SIZE)
+                        .color(color),
+                );
+                ui.vertical(|ui| {
+                    let title = i18n.trf("lane-inherited", &[("mode", from.to_string().into())]);
+                    ui.label(RichText::new(title).strong().color(color));
+                    let text = i18n.trf(
+                        "lane-inherited-text",
+                        &[
+                            ("mode", mode.to_string().into()),
+                            ("from", from.to_string().into()),
+                        ],
+                    );
+                    ui.label(RichText::new(text).small().weak());
                 });
-                let (root, lane) = (root.to_string(), items.lane);
-                editor.add_menu(ui, Some(&root.clone()), move |action: AddKind| {
-                    Op::AddToLane {
-                        root: root.clone(),
-                        lane,
-                        action,
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let text = i18n.trf("lane-override", &[("mode", mode.to_string().into())]);
+                    let button =
+                        egui::Button::new(RichText::new(text).color(on_color(color))).fill(color);
+                    if ui.add(button).clicked() {
+                        editor.ops.push(take);
                     }
                 });
             });
         });
-        // A lane without a timer yet has no group: its actions come with the first add.
-        let count = editor
-            .profile
-            .action(&items.parent)
-            .map_or(0, |a| a.children(items.group).len());
+    ui.add_space(4.0);
+}
+
+/// "Own in <mode>": these actions replace the parent's; a button goes back to them.
+fn own_row(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    mode: &str,
+    parent: &str,
+    color: Color32,
+    unbind: Op,
+) {
+    let i18n = editor.i18n;
+    section(ui, |ui| {
+        ui.horizontal(|ui| {
+            let badge = i18n.trf("lane-own", &[("mode", mode.to_string().into())]);
+            egui::Frame::new()
+                .fill(color.gamma_multiply(0.2))
+                .corner_radius(4)
+                .inner_margin(egui::Margin::symmetric(7, 3))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(badge).small().strong().color(color))
+                });
+            let text = i18n.trf(
+                "lane-own-text",
+                &[
+                    ("mode", mode.to_string().into()),
+                    ("parent", parent.to_string().into()),
+                ],
+            );
+            ui.label(RichText::new(text).small().weak());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let text = i18n.trf("lane-use-parent", &[("parent", parent.to_string().into())]);
+                if ui.button(text).clicked() {
+                    editor.ops.push(unbind);
+                }
+            });
+        });
+    });
+    ui.add_space(4.0);
+}
+
+/// A lane: its name, what it means and its timing, its actions, then "Add to <lane>".
+#[allow(clippy::too_many_arguments)]
+fn lane(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    root: Option<&str>,
+    items: &LaneItems,
+    timer: Option<(&str, Timed)>,
+    shown: &Shown,
+    color: Color32,
+    locked: bool,
+    make: Box<dyn Fn(AddKind) -> Op>,
+) {
+    let i18n = editor.i18n;
+    let name = i18n.tr(&format!("lane-{}", items.lane.name()));
+    section(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&name).strong().color(color));
+            let explain = i18n.tr(&format!("lane-{}-tip", items.lane.name()));
+            ui.label(RichText::new(explain).small().weak());
+            if let Some((id, t)) = timer.filter(|_| items.lane.is_timed()) {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    timing(ui, editor, id, t, items.lane);
+                });
+            }
+        });
+        ui.add_space(2.0);
         for (pos, (index, id)) in items.items.iter().enumerate() {
             editor.lane = Some(LaneCard {
                 lane: items.lane,
                 pos,
                 prev: pos.checked_sub(1).map(|p| items.items[p].0),
                 next: items.items.get(pos + 1).map(|n| n.0),
-                movable,
+                movable: shown.shape == Shape::Button,
             });
-            editor.card(ui, &items.parent, items.group, *index, count, id, 0);
+            card(ui, editor, items, *index, id, shown, color);
+            ui.add_space(4.0);
+        }
+        if !locked {
+            editor.lane = Some(LaneCard {
+                lane: items.lane,
+                pos: 0,
+                prev: None,
+                next: None,
+                movable: false,
+            });
+            editor.lane_add_menu(ui, items.lane, color, root, make);
         }
         editor.lane = None;
     });
+    ui.add_space(4.0);
+}
+
+/// The time a timed lane shares with its pair (short/long, single/double).
+fn timing(ui: &mut egui::Ui, editor: &mut Editor, timer: &str, t: Timed, lane: Lane) {
+    let (name, default) = match (t, lane) {
+        (Timed::Tempo | Timed::DoubleTap, _) => ("threshold", 0.5),
+        (Timed::Pattern, Lane::Long) => ("long-threshold", 0.5),
+        (Timed::Pattern, _) => ("double-window", 0.3),
+    };
+    let Some(action) = editor.profile.action(timer) else {
+        return;
+    };
+    let mut value: f64 = action
+        .str(name)
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(default);
+    let key = match lane {
+        Lane::Short | Lane::Long => "lane-timing-long",
+        _ => "lane-timing-double",
+    };
+    let tip = editor.i18n.tr("lane-timing-tip");
+    let spin = style::Spin::new(&mut value)
+        .range(0.05..=10.0)
+        .step(0.01)
+        .suffix(" s");
+    if ui.add(spin).on_hover_text(&tip).changed() {
+        editor.ops.push(Op::Set {
+            action: timer.into(),
+            name: name.into(),
+            ty: "float".into(),
+            value: crate::action_editor::py_float(value as f32),
+        });
+    }
+    ui.label(RichText::new(editor.i18n.tr(key)).small())
+        .on_hover_text(tip);
+    ui.label(RichText::new(icon::LINK).color(style::accent(ui)));
+}
+
+/// The output types an output card can switch between.
+const OUTPUTS: [(&str, &str); 5] = [
+    ("map-to-vjoy", "lane-type-vjoy"),
+    ("map-to-gamepad", "lane-type-gamepad"),
+    ("map-to-logical-device", "lane-type-logical"),
+    ("map-to-keyboard", "lane-type-keyboard"),
+    ("map-to-mouse", "lane-type-mouse"),
+];
+
+/// A compact action card: kind tag, title and summary with its buttons; an output's type
+/// chips; then the action's own editors.
+fn card(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    items: &LaneItems,
+    index: usize,
+    id: &str,
+    shown: &Shown,
+    color: Color32,
+) {
+    let i18n = editor.i18n;
+    let Some(action) = editor.profile.action(id) else {
+        return;
+    };
+    egui::Frame::new()
+        .fill(ui.visuals().window_fill)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(style::RADIUS)
+        .inner_margin(egui::Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                tag(ui, i18n, action);
+                let summary = crate::devices_view::chip_text(i18n, action, shown.vjoy_names);
+                let title = action
+                    .label()
+                    .filter(|l| !l.is_empty() && *l != "None")
+                    .map_or_else(|| kind_name(i18n, &action.kind), String::from);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(title).strong());
+                    if let Some((_, detail)) = summary.split_once(": ") {
+                        ui.label(RichText::new(detail).small().weak());
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    card_buttons(ui, editor, items, index, action);
+                });
+            });
+            if is_button_output(action) {
+                ui.horizontal_wrapped(|ui| {
+                    for (kind, key) in OUTPUTS {
+                        if kind == "map-to-gamepad" && editor.max_gamepads == 0 {
+                            continue;
+                        }
+                        let on = action.kind == kind;
+                        if chip(ui, on, true, &i18n.tr(key), color).clicked() && !on {
+                            let mut new = new_output(kind);
+                            editor.fill_new(ui.ctx(), &mut new);
+                            editor.ops.push(Op::ReplaceOutput {
+                                parent: items.parent.clone(),
+                                group: items.group.to_string(),
+                                index,
+                                kind: new,
+                                lane: items.lane,
+                            });
+                        }
+                    }
+                });
+            }
+            editor.card_body(ui, action, 0);
+        });
+}
+
+/// Move up and down within the lane, to another lane, and remove.
+fn card_buttons(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    items: &LaneItems,
+    index: usize,
+    action: &Action,
+) {
+    let i18n = editor.i18n;
+    let Some(card) = editor.lane else {
+        return;
+    };
+    let (p, g) = (items.parent.clone(), items.group.to_string());
+    if style::icon_button(ui, true, icon::X, &i18n.tr("edit-remove")).clicked() {
+        editor.ops.push(Op::Remove {
+            parent: p.clone(),
+            group: g.clone(),
+            index,
+        });
+    }
+    let down = style::icon_button(
+        ui,
+        card.next.is_some(),
+        icon::CARET_DOWN,
+        &i18n.tr("edit-down"),
+    );
+    if down.clicked()
+        && let Some(to) = card.next
+    {
+        editor.ops.push(Op::Move {
+            parent: p.clone(),
+            group: g.clone(),
+            from: index,
+            to,
+        });
+    }
+    let up = style::icon_button(ui, card.prev.is_some(), icon::CARET_UP, &i18n.tr("edit-up"));
+    if up.clicked()
+        && let Some(to) = card.prev
+    {
+        editor.ops.push(Op::Move {
+            parent: p,
+            group: g,
+            from: index,
+            to,
+        });
+    }
+    editor.lane_menu(ui, action);
+}
+
+/// The kind tag of a card: output, mode, program, group or timing, in its colour.
+fn tag(ui: &mut egui::Ui, i18n: &gob_i18n::I18n, action: &Action) {
+    let (key, fill, fg) = match action.kind.as_str() {
+        "change-mode" => ("lane-tag-mode", (31, 58, 92), (140, 196, 255)),
+        k => match crate::action_editor::add_group(k) {
+            0 => ("lane-tag-output", (44, 58, 26), (185, 224, 112)),
+            2 => ("lane-tag-group", (58, 42, 74), (208, 168, 240)),
+            3 => ("lane-tag-timing", (58, 47, 26), (240, 192, 112)),
+            _ => ("lane-tag-program", (51, 54, 61), (214, 217, 222)),
+        },
+    };
+    egui::Frame::new()
+        .fill(Color32::from_rgb(fill.0, fill.1, fill.2))
+        .corner_radius(4)
+        .inner_margin(egui::Margin::symmetric(7, 3))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(i18n.tr(key))
+                    .small()
+                    .strong()
+                    .color(Color32::from_rgb(fg.0, fg.1, fg.2)),
+            );
+        });
+}
+
+/// Only button outputs switch type with chips (an axis output keeps its own kind).
+fn is_button_output(action: &Action) -> bool {
+    match action.kind() {
+        ActionKind::MapToLogicalDevice { input_type, .. } => input_type == InputType::Button,
+        _ => gob_core::lanes::has_send_mode(action),
+    }
+}
+
+/// A new button output of type `kind` (its target filled in by [`Editor::fill_new`]).
+fn new_output(kind: &str) -> NewAction {
+    match kind {
+        "map-to-gamepad" => NewAction::MapToGamepad {
+            input_type: InputType::Button,
+            gamepad: 1,
+            control: String::new(),
+        },
+        "map-to-logical-device" => NewAction::MapToLogicalDevice {
+            input_type: InputType::Button,
+            id: 0,
+        },
+        "map-to-keyboard" => NewAction::MapToKeyboard,
+        "map-to-mouse" => NewAction::MapToMouse {
+            input_type: InputType::Button,
+        },
+        _ => NewAction::MapToVjoy {
+            input_type: InputType::Button,
+            device: 1,
+            input_id: 1,
+        },
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
 
     use eframe::egui;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
     use gob_core::lanes::{Lane, Shape};
-    use gob_core::{Action, InputType, NewAction, Profile};
+    use gob_core::{Action, InputType, Layer, NewAction, Profile};
 
-    use super::LanesState;
+    use super::{LanesState, Place, Shown};
     use crate::action_editor::{Editor, Op};
 
     const DEV: &str = "11111111-0000-0000-0000-000000000001";
 
+    #[derive(Clone, Copy, PartialEq)]
+    enum Kind {
+        Own,
+        Inherited,
+        Unbound,
+    }
+
     struct State {
         profile: Profile,
         root: String,
+        kind: Kind,
         lanes: LanesState,
         ops: Vec<Op>,
         fits: Option<bool>,
@@ -251,19 +775,33 @@ mod tests {
         })
     }
 
-    fn harness(profile: Profile, root: String) -> Harness<'static, State> {
+    fn bind_op() -> Op {
+        Op::Bind {
+            device: DEV.into(),
+            name: "Stick".into(),
+            input_type: "button".into(),
+            input_id: "1".into(),
+            mode: "Default".into(),
+            layer: Layer::base(),
+            add: None,
+        }
+    }
+
+    fn harness(profile: Profile, root: String, kind: Kind) -> Harness<'static, State> {
         let i18n = gob_i18n::I18n::new(crate::LANGUAGES, None);
         let state = State {
             profile,
             root,
+            kind,
             lanes: LanesState::default(),
             ops: Vec::new(),
             fits: None,
         };
         let leds = HashSet::new();
+        let names = HashMap::new();
         let mut h = Harness::builder()
-            .with_size(egui::vec2(900.0, 700.0))
-            // The classic vJoy card's device and output lists have no names of their own.
+            .with_size(egui::vec2(900.0, 900.0))
+            // The classic cards' device and output lists have no names of their own.
             .with_accessibility_check(false)
             .with_context_setup(|ctx| crate::style::install_fonts(ctx, false))
             .build_ui_state(
@@ -291,8 +829,28 @@ mod tests {
                         use_counts: Default::default(),
                         lane: None,
                     };
-                    let root = s.root.clone();
-                    s.fits = Some(s.lanes.show(ui, &mut editor, &root, Shape::Button, None));
+                    let shown = Shown {
+                        input: "stick/1".into(),
+                        shape: Shape::Button,
+                        mode: "Combat",
+                        color: egui::Color32::from_rgb(0x8c, 0xc8, 0x2c),
+                        vjoy_names: &names,
+                    };
+                    let place = match s.kind {
+                        Kind::Own => Place::Own {
+                            root: &s.root,
+                            parent: Some("Default"),
+                            unbind: bind_op(),
+                        },
+                        Kind::Inherited => Place::Inherited {
+                            root: &s.root,
+                            from: "Default",
+                            color: egui::Color32::from_rgb(0x5a, 0xa9, 0xff),
+                            take: bind_op(),
+                        },
+                        Kind::Unbound => Place::Unbound { bind: bind_op() },
+                    };
+                    s.fits = Some(s.lanes.show(ui, &mut editor, &shown, place));
                 },
                 state,
             );
@@ -300,41 +858,69 @@ mod tests {
         h
     }
 
-    #[test]
-    fn lanes_with_actions_show_and_drawing_changes_nothing() {
+    fn button_with(lanes: &[(Lane, u32)]) -> (Profile, String) {
         let mut p = Profile::default();
         let root = p.bind(DEV, "button", "1", "Default");
-        p.add_to_lane(&root, Lane::Held, vjoy(1));
-        p.add_to_lane(&root, Lane::Long, vjoy(2));
-        let h = harness(p, root);
+        for &(lane, button) in lanes {
+            p.add_to_lane(&root, lane, vjoy(button));
+        }
+        (p, root)
+    }
+
+    #[test]
+    fn lanes_with_actions_show_and_drawing_changes_nothing() {
+        let (p, root) = button_with(&[(Lane::Held, 1), (Lane::Long, 2)]);
+        let h = harness(p, root, Kind::Own);
         assert_eq!(h.state().fits, Some(true));
-        h.get_by_label("While held");
-        h.get_by_label("Long press");
+        h.get_by_label("When");
+        h.get_by_label_contains("Add to While held");
+        h.get_by_label_contains("Add to Long press");
         assert!(
-            h.query_by_label("Release").is_none(),
+            h.query_by_label_contains("Add to Release").is_none(),
             "empty lanes stay hidden"
         );
+        h.get_by_label("Own in Combat");
+        h.get_by_label("Use Default’s again");
         assert!(h.state().ops.is_empty(), "drawing asks for no edits");
     }
 
     #[test]
-    fn an_opened_moment_shows_its_empty_lane() {
-        let mut p = Profile::default();
-        let root = p.bind(DEV, "button", "1", "Default");
-        let mut h = harness(p, root.clone());
-        h.get_by_label("Switch on a moment above to add actions");
-        h.state_mut().lanes.opened.insert((root, Lane::Release));
+    fn a_moment_switched_on_shows_its_empty_lane() {
+        let (p, root) = button_with(&[]);
+        let mut h = harness(p, root, Kind::Own);
+        h.get_by_label("Nothing happens yet. Switch on a When moment above.");
+        h.get_by_label("Release").click();
         h.run_steps(2);
-        h.get_by_label("Release");
+        h.get_by_label_contains("Add to Release");
+    }
+
+    #[test]
+    fn an_unbound_input_has_the_when_bar_too() {
+        let (p, _) = button_with(&[]);
+        let mut h = harness(p, String::new(), Kind::Unbound);
+        h.get_by_label("Press").click();
+        h.run_steps(2);
+        h.get_by_label_contains("Add to Press");
+    }
+
+    #[test]
+    fn an_inherited_input_is_read_only_with_override() {
+        let (p, root) = button_with(&[(Lane::Held, 1)]);
+        let h = harness(p, root, Kind::Inherited);
+        h.get_by_label("Inherited from mode “Default”");
+        h.get_by_label("Override in Combat");
+        assert!(
+            h.query_by_label_contains("Add to While held").is_none(),
+            "nothing to add to"
+        );
     }
 
     #[test]
     fn trees_that_do_not_fit_fall_back_to_the_list() {
-        let mut p = Profile::default();
-        let root = p.bind(DEV, "button", "1", "Default");
+        let (mut p, root) = button_with(&[]);
         p.add_child(&root, "actions", Action::new(&NewAction::Tempo));
         p.add_child(&root, "actions", Action::new(&NewAction::Tempo));
-        let h = harness(p, root);
+        let h = harness(p, root, Kind::Own);
         assert_eq!(h.state().fits, Some(false));
     }
 }

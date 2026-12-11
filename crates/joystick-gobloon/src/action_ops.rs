@@ -51,6 +51,22 @@ fn add_to(p: &mut Profile, parent: &str, group: &str, kind: &AddKind) {
     }
 }
 
+/// Adds to a lane of the button bound to `root`, then fits what was added to the lane.
+fn add_to_lane(p: &mut Profile, root: &str, lane: gob_core::lanes::Lane, action: &AddKind) {
+    let Some((parent, group)) = p.lane_slot(root, lane) else {
+        return;
+    };
+    let before = p.action(&parent).map_or(0, |a| a.children(group).len());
+    add_to(p, &parent, group, action);
+    let added = p
+        .action(&parent)
+        .map(|a| a.children(group))
+        .unwrap_or_default();
+    for id in added.iter().skip(before) {
+        p.fit_to_lane(id, lane, true);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Op {
     /// Creates the binding (empty root), optionally with a first action.
@@ -161,6 +177,22 @@ pub enum Op {
         root: String,
         lane: gob_core::lanes::Lane,
         action: AddKind,
+    },
+    /// Binds an unbound input (`bind` is an [`Op::Bind`] without an action) and adds to a lane.
+    BindToLane {
+        bind: Box<Op>,
+        lane: gob_core::lanes::Lane,
+        action: AddKind,
+    },
+    /// Turns the `index`-th action of `parent`'s `group` into a new action of another output
+    /// type (vJoy, gamepad, logical, keyboard, mouse), keeping its label and fitting it to
+    /// `lane`.
+    ReplaceOutput {
+        parent: String,
+        group: String,
+        index: usize,
+        kind: NewAction,
+        lane: gob_core::lanes::Lane,
     },
     /// Removes every action of a lane (its moment switched off).
     ClearLane {
@@ -565,19 +597,67 @@ pub fn apply(p: &mut Profile, op: Op) {
             from,
             to,
         } => p.move_child(&parent, &group, from, to),
-        Op::AddToLane { root, lane, action } => {
-            let Some((parent, group)) = p.lane_slot(&root, lane) else {
+        Op::AddToLane { root, lane, action } => add_to_lane(p, &root, lane, &action),
+        Op::BindToLane { bind, lane, action } => {
+            if let Op::Bind {
+                device,
+                name,
+                input_type,
+                input_id,
+                mode,
+                layer,
+                ..
+            } = *bind
+            {
+                list_device(p, &device, name);
+                let root = p.bind_layer(&device, &input_type, &input_id, &mode, &layer);
+                add_to_lane(p, &root, lane, &action);
+            }
+        }
+        Op::ReplaceOutput {
+            parent,
+            group,
+            index,
+            kind,
+            lane,
+        } => {
+            let Some(old) = p
+                .action(&parent)
+                .and_then(|a| a.children(&group).get(index).cloned())
+            else {
                 return;
             };
-            let before = p.action(&parent).map_or(0, |a| a.children(group).len());
-            add_to(p, &parent, group, &action);
-            let added = p
-                .action(&parent)
-                .map(|a| a.children(group))
-                .unwrap_or_default();
-            for id in added.iter().skip(before) {
-                p.fit_to_lane(id, lane, true);
+            let label = p.action(&old).and_then(|a| a.label().map(String::from));
+            let kind = match kind {
+                // Id 0: a new logical input of that type.
+                NewAction::MapToLogicalDevice { input_type, id: 0 } => {
+                    NewAction::MapToLogicalDevice {
+                        input_type,
+                        id: p.add_logical_input(input_type),
+                    }
+                }
+                k => k,
+            };
+            let mut new = Action::new(&kind);
+            if let Some(label) = label.filter(|l| !l.is_empty() && l != "None") {
+                new.set("action-label", "string", label);
             }
+            let id = new.id.clone();
+            p.library.push(new);
+            let Some(a) = p.action_mut(&parent) else {
+                return;
+            };
+            let mut n = 0;
+            for item in a.group_mut(&group) {
+                if let Item::ActionRef(r) = item {
+                    if n == index {
+                        *r = id.clone();
+                    }
+                    n += 1;
+                }
+            }
+            p.fit_to_lane(&id, lane, true);
+            p.collect_garbage();
         }
         Op::ClearLane { root, lane } => p.clear_lane(&root, lane),
         Op::MoveToLane {
