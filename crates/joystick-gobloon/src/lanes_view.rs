@@ -588,20 +588,28 @@ fn card(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                tag(ui, i18n, action);
-                let summary = crate::devices_view::chip_text(i18n, action, shown.vjoy_names);
-                let title = action
-                    .label()
-                    .filter(|l| !l.is_empty() && *l != "None")
-                    .map_or_else(|| kind_name(i18n, &action.kind), String::from);
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(title).strong());
-                    if let Some((_, detail)) = summary.split_once(": ") {
-                        ui.label(RichText::new(detail).small().weak());
-                    }
-                });
+                // The buttons first, so the title and summary get only the width left and
+                // are cut short instead of running under them.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     card_buttons(ui, editor, items, index, action);
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        tag(ui, i18n, action);
+                        let summary =
+                            crate::devices_view::chip_text(i18n, action, shown.vjoy_names);
+                        let title = action
+                            .label()
+                            .filter(|l| !l.is_empty() && *l != "None")
+                            .map_or_else(|| kind_name(i18n, &action.kind), String::from);
+                        ui.vertical(|ui| {
+                            ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
+                            if let Some((_, detail)) = summary.split_once(": ") {
+                                ui.add(
+                                    egui::Label::new(RichText::new(detail).small().weak())
+                                        .truncate(),
+                                );
+                            }
+                        });
+                    });
                 });
             });
             if is_button_output(action) {
@@ -952,6 +960,26 @@ mod tests {
         assert!(
             h.state().ops.is_empty(),
             "opening the menu asks for no edits"
+        );
+    }
+
+    #[test]
+    fn a_long_summary_stops_before_the_card_buttons() {
+        let text = "A long description that is much wider than the card it sits in, \
+                    so its summary line must be cut short before the buttons. "
+            .repeat(3);
+        let mut p = Profile::default();
+        let root = p.bind(DEV, "button", "1", "Default");
+        let mut note = Action::new(&NewAction::Description);
+        note.set("description", "string", &text);
+        p.add_to_lane(&root, Lane::Held, note);
+        let h = harness(p, root, Kind::Own);
+        let up = h.get_by_label(crate::style::icon::CARET_UP).rect();
+        let summary = h.get_by_label_contains("A long description").rect();
+        let buttons_left = up.left();
+        assert!(
+            summary.right() <= buttons_left,
+            "summary {summary:?} runs under the buttons from {buttons_left}"
         );
     }
 
