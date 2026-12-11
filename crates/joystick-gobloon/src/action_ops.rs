@@ -156,6 +156,26 @@ pub enum Op {
         from: usize,
         to: usize,
     },
+    /// Adds to a lane of the button bound to `root` (lane editor), making the timer it needs.
+    AddToLane {
+        root: String,
+        lane: gob_core::lanes::Lane,
+        action: AddKind,
+    },
+    /// Removes every action of a lane (its moment switched off).
+    ClearLane {
+        root: String,
+        lane: gob_core::lanes::Lane,
+    },
+    /// Moves the `index`-th action of lane `from` to lane `to`.
+    MoveToLane {
+        root: String,
+        from: gob_core::lanes::Lane,
+        index: usize,
+        to: gob_core::lanes::Lane,
+    },
+    /// After an action was removed from a lane: turns the timer back or drops it when empty.
+    TidyLanes(String),
     Unset {
         action: String,
         name: String,
@@ -545,6 +565,33 @@ pub fn apply(p: &mut Profile, op: Op) {
             from,
             to,
         } => p.move_child(&parent, &group, from, to),
+        Op::AddToLane { root, lane, action } => {
+            let Some((parent, group)) = p.lane_slot(&root, lane) else {
+                return;
+            };
+            let before = p.action(&parent).map_or(0, |a| a.children(group).len());
+            add_to(p, &parent, group, &action);
+            let added = p
+                .action(&parent)
+                .map(|a| a.children(group))
+                .unwrap_or_default();
+            for id in added.iter().skip(before) {
+                p.fit_to_lane(id, lane, true);
+            }
+        }
+        Op::ClearLane { root, lane } => p.clear_lane(&root, lane),
+        Op::MoveToLane {
+            root,
+            from,
+            index,
+            to,
+        } => {
+            use gob_core::lanes::{Shape, classify};
+            if let Some(items) = classify(p, &root, Shape::Button).lane(from).cloned() {
+                p.move_to_lane(&root, &items, index, to);
+            }
+        }
+        Op::TidyLanes(root) => p.tidy_lanes(&root),
         Op::Unset { action, name } => {
             if let Some(a) = p.action_mut(&action) {
                 a.unset(&name);

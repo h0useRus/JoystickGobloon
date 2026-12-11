@@ -565,7 +565,6 @@ fn every_binding_classifies() {
     for text in texts {
         let p = gob_gremlin::from_str(&text).unwrap();
         let before = gob_gremlin::to_string(&p);
-        let counts = p.use_counts();
         let (mut lanes, mut custom) = (0, 0);
         for b in &p.inputs {
             let shape = match b.input_type.as_str() {
@@ -574,7 +573,7 @@ fn every_binding_classifies() {
                 _ => Shape::Once,
             };
             for c in &b.configs {
-                match classify(&p, &c.root_action, shape, &counts) {
+                match classify(&p, &c.root_action, shape) {
                     LaneView::Lanes { .. } => lanes += 1,
                     LaneView::Custom => custom += 1,
                 }

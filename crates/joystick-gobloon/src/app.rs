@@ -2639,6 +2639,7 @@ impl JoystickGobloonApp {
         self.devices_view.voice_on = self.settings.voice_on;
         self.devices_view.osc_on = self.settings.osc_on;
         self.devices_view.monotonic_curves = self.settings.monotonic_curves;
+        self.devices_view.lane_editor = self.settings.lane_editor;
         self.devices_view.curve_right_click_invert = self.settings.curve_right_click_invert;
         if self.devices_view.curve_presets != self.settings.curve_presets {
             self.devices_view

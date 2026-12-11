@@ -125,6 +125,7 @@ pub fn kind_icon(kind: &str) -> &'static str {
         "response-curve" => icon::CHART_LINE,
         "change-mode" => icon::STACK,
         "tempo" => icon::TIMER,
+        gob_core::PRESS_PATTERN => icon::CURSOR_CLICK,
         "description" => icon::NOTE,
         "macro" => icon::KEYBOARD,
         "smart-toggle" => icon::TOGGLE_RIGHT,
@@ -395,6 +396,51 @@ pub struct Editor<'a> {
     pub voice_links: std::cell::OnceCell<std::collections::HashMap<String, u32>>,
     /// How many places use each action (built once per frame, when a card needs it).
     pub use_counts: std::cell::OnceCell<std::collections::HashMap<&'a str, usize>>,
+    /// Set by the lane editor while it draws a lane's cards: the lane decides activation and
+    /// which send modes and actions fit.
+    pub lane: Option<LaneCard>,
+}
+
+/// The lane a card is drawn in, and where its lane neighbours are in the child group.
+#[derive(Debug, Clone, Copy)]
+pub struct LaneCard {
+    pub lane: gob_core::lanes::Lane,
+    /// Its place in the lane.
+    pub pos: usize,
+    /// Group index of the lane's previous and next action (moves stay inside the lane).
+    pub prev: Option<usize>,
+    pub next: Option<usize>,
+    /// It can move to another lane (a button's lanes).
+    pub movable: bool,
+}
+
+/// Icon of a lane.
+pub fn lane_icon(lane: gob_core::lanes::Lane) -> &'static str {
+    use gob_core::lanes::Lane;
+    match lane {
+        Lane::Press => icon::ARROW_LINE_DOWN,
+        Lane::Release => icon::ARROW_LINE_UP,
+        Lane::Held => icon::HAND_GRABBING,
+        Lane::Short => icon::CURSOR_CLICK,
+        Lane::Long => icon::HAND_TAP,
+        Lane::Single => icon::NUMBER_CIRCLE_ONE,
+        Lane::Double => icon::NUMBER_CIRCLE_TWO,
+        Lane::Once => icon::LIGHTNING,
+        Lane::Value => icon::CHART_LINE,
+    }
+}
+
+/// Icon of a send mode in the lane editor's How to send row.
+fn send_icon(mode: gob_core::SendMode) -> &'static str {
+    use gob_core::SendMode;
+    match mode {
+        SendMode::Hold => icon::HAND_GRABBING,
+        SendMode::Press => icon::ARROW_LINE_DOWN,
+        SendMode::Release => icon::ARROW_LINE_UP,
+        SendMode::Pulse => icon::LIGHTNING,
+        SendMode::Repeat => icon::WAVE_SQUARE,
+        SendMode::Toggle => icon::TOGGLE_RIGHT,
+    }
 }
 
 /// Whether one spoken press makes sense for the action, so its card offers a voice command:
@@ -554,8 +600,11 @@ impl Editor<'_> {
                     .is_some_and(|(d, _)| d.eq_ignore_ascii_case(gob_core::VOICE_GUID));
                 let all = addable(self.behavior, mode, self.max_gamepads > 0);
                 let (voice_on, osc_on) = (self.voice_on, self.osc_on);
+                let lane = self.lane.map(|c| c.lane);
                 let offered = all.into_iter().filter(|(_, _, k)| {
-                    (experimental || !matches!(k, NewAction::LightLed { .. }))
+                    lane.is_none_or(|l| {
+                        gob_core::lanes::allowed_kind(l, &gob_core::Action::new(k).kind).is_ok()
+                    }) && (experimental || !matches!(k, NewAction::LightLed { .. }))
                         && !((voice || !voice_on) && matches!(k, NewAction::VoiceInput))
                         && (osc_on || !matches!(k, NewAction::SendOsc))
                 });
@@ -718,7 +767,7 @@ impl Editor<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn card(
+    pub(crate) fn card(
         &mut self,
         ui: &mut egui::Ui,
         parent: &str,
@@ -753,29 +802,44 @@ impl Editor<'_> {
                             index,
                         });
                     }
+                    // In a lane the neighbours are the lane's, elsewhere the list's.
+                    let (prev, next) = match self.lane {
+                        Some(card) => (card.prev, card.next),
+                        None => (
+                            index.checked_sub(1),
+                            (index + 1 < count).then_some(index + 1),
+                        ),
+                    };
                     if style::icon_button(
                         ui,
-                        index + 1 < count,
+                        next.is_some(),
                         icon::CARET_DOWN,
                         &self.i18n.tr("edit-down"),
                     )
                     .clicked()
+                        && let Some(to) = next
                     {
                         self.ops.push(Op::Move {
                             parent: p.clone(),
                             group: g.clone(),
                             from: index,
-                            to: index + 1,
+                            to,
                         });
                     }
-                    if style::icon_button(ui, index > 0, icon::CARET_UP, &self.i18n.tr("edit-up"))
-                        .clicked()
+                    if style::icon_button(
+                        ui,
+                        prev.is_some(),
+                        icon::CARET_UP,
+                        &self.i18n.tr("edit-up"),
+                    )
+                    .clicked()
+                        && let Some(to) = prev
                     {
                         self.ops.push(Op::Move {
                             parent: p,
                             group: g,
                             from: index,
-                            to: index - 1,
+                            to,
                         });
                     }
                     if style::icon_button(ui, true, icon::COPY, &self.i18n.tr("edit-copy"))
@@ -789,6 +853,7 @@ impl Editor<'_> {
                             self.behavior,
                         );
                     }
+                    self.lane_menu(ui, action);
                     self.voice_button(ui, action);
                     self.shared_mark(ui, parent, group, index, id);
                     let mut label = action
@@ -838,6 +903,11 @@ impl Editor<'_> {
                     activate_on,
                     ..
                 } => self.double_tap(ui, action, threshold, activate_on, depth),
+                ActionKind::PressPattern {
+                    long_threshold,
+                    double_window,
+                    ..
+                } => self.press_pattern(ui, action, long_threshold, double_window, depth),
                 ActionKind::Chain { chains, timeout } => {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(icon::CLOCK_COUNTDOWN).size(style::ICON_SIZE))
@@ -1396,7 +1466,60 @@ impl Editor<'_> {
         });
     }
 
+    /// In the lane editor: moves the card to another lane where its action fits.
+    fn lane_menu(&mut self, ui: &mut egui::Ui, action: &Action) {
+        use gob_core::lanes::{Lane, allowed_kind};
+        let (Some(card), Some(&root)) = (self.lane, self.roots.first()) else {
+            return;
+        };
+        if !card.movable {
+            return;
+        }
+        let i18n = self.i18n;
+        ui.menu_button(
+            RichText::new(icon::ARROWS_LEFT_RIGHT).size(style::ICON_SIZE),
+            |ui| {
+                for to in Lane::BUTTON.into_iter().filter(|&l| l != card.lane) {
+                    let name = i18n.tr(&format!("lane-{}", to.name()));
+                    let fits = allowed_kind(to, &action.kind);
+                    let item = ui.add_enabled(
+                        fits.is_ok(),
+                        egui::Button::new(format!("{}  {name}", lane_icon(to))),
+                    );
+                    let item = match fits {
+                        Err(why) => item
+                            .on_disabled_hover_text(i18n.tr(&format!("lane-why-{}", why.name()))),
+                        Ok(()) => item,
+                    };
+                    if item.clicked() {
+                        self.ops.push(Op::MoveToLane {
+                            root: root.to_string(),
+                            from: card.lane,
+                            index: card.pos,
+                            to,
+                        });
+                        ui.close();
+                    }
+                }
+            },
+        )
+        .response
+        .on_hover_text(i18n.tr("lane-move"));
+    }
+
     pub(crate) fn activation(&mut self, ui: &mut egui::Ui, action: &Action) {
+        // In a lane the lane decides when the action runs.
+        if let Some(card) = self.lane {
+            let name = self.i18n.tr(&format!("lane-{}", card.lane.name()));
+            let tip = self.i18n.trf("lane-runs-in", &[("lane", name.into())]);
+            ui.label(
+                RichText::new(lane_icon(card.lane))
+                    .size(style::ICON_SIZE)
+                    .weak(),
+            )
+            .on_hover_text(tip);
+            return;
+        }
         let current = action.str("activation-mode").unwrap_or("both");
         for (value, glyph, key) in [
             ("press", icon::ARROW_LINE_DOWN, "edit-on-press"),
@@ -1418,30 +1541,59 @@ impl Editor<'_> {
         let tip = i18n.tr("send-mode-tip");
         let name = |m: SendMode| i18n.tr(&format!("send-{}", m.name()));
         let mut picked = None;
+        if let Some(card) = self.lane {
+            // One icon per mode; those that do not fit the lane are off, saying where they do.
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon::PAPER_PLANE_TILT).size(style::ICON_SIZE))
+                    .on_hover_text(&tip);
+                for m in SendMode::ALL {
+                    let fits = gob_core::lanes::allowed_send(card.lane, m);
+                    let text = format!(
+                        "{}\n{}",
+                        name(m),
+                        i18n.tr(&format!("send-{}-tip", m.name()))
+                    );
+                    let r = ui
+                        .add_enabled_ui(fits.is_ok(), |ui| {
+                            style::icon_toggle(ui, m == send.mode, send_icon(m), &text)
+                        })
+                        .inner;
+                    if let Err(why) = fits {
+                        r.clone()
+                            .on_disabled_hover_text(i18n.tr(&format!("lane-why-{}", why.name())));
+                    }
+                    if r.clicked() {
+                        picked = Some(m);
+                    }
+                }
+            });
+        }
         // The icon wraps together with its list: a new row when both do not fit.
         let spacing = ui.spacing();
         let width = style::ICON_SIZE + spacing.combo_width + 3.0 * spacing.item_spacing.x;
-        if ui.available_size_before_wrap().x < width {
+        if self.lane.is_none() && ui.available_size_before_wrap().x < width {
             ui.end_row();
         }
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(icon::PAPER_PLANE_TILT).size(style::ICON_SIZE))
-                .on_hover_text(&tip);
-            egui::ComboBox::from_id_salt(("send-mode", &id))
-                .selected_text(name(send.mode))
-                .show_ui(ui, |ui| {
-                    for m in SendMode::ALL {
-                        let item = ui
-                            .selectable_label(m == send.mode, name(m))
-                            .on_hover_text(i18n.tr(&format!("send-{}-tip", m.name())));
-                        if item.clicked() {
-                            picked = Some(m);
+        if self.lane.is_none() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon::PAPER_PLANE_TILT).size(style::ICON_SIZE))
+                    .on_hover_text(&tip);
+                egui::ComboBox::from_id_salt(("send-mode", &id))
+                    .selected_text(name(send.mode))
+                    .show_ui(ui, |ui| {
+                        for m in SendMode::ALL {
+                            let item = ui
+                                .selectable_label(m == send.mode, name(m))
+                                .on_hover_text(i18n.tr(&format!("send-{}-tip", m.name())));
+                            if item.clicked() {
+                                picked = Some(m);
+                            }
                         }
-                    }
-                })
-                .response
-                .on_hover_text(&tip);
-        });
+                    })
+                    .response
+                    .on_hover_text(&tip);
+            });
+        }
         match picked.filter(|&m| m != send.mode) {
             // Hold is the plain action, as Gremlin knows it.
             Some(SendMode::Hold) => {
@@ -3055,6 +3207,51 @@ impl Editor<'_> {
         for (group, glyph, key) in [
             ("single-actions", icon::NUMBER_CIRCLE_ONE, "edit-single"),
             ("double-actions", icon::NUMBER_CIRCLE_TWO, "edit-double"),
+        ] {
+            ui.label(RichText::new(format!("{glyph}  {}", self.i18n.tr(key))).strong());
+            ui.indent((group, &id), |ui| {
+                let saved = self.behavior;
+                self.behavior = InputType::Button;
+                self.container(ui, &id, group, depth + 1);
+                self.behavior = saved;
+            });
+        }
+    }
+
+    /// press-pattern: its two times, then single, double and long actions.
+    fn press_pattern(
+        &mut self,
+        ui: &mut egui::Ui,
+        action: &Action,
+        long_threshold: f64,
+        double_window: f64,
+        depth: usize,
+    ) {
+        let id = action.id.clone();
+        ui.horizontal(|ui| {
+            for (name, key, value) in [
+                ("long-threshold", "edit-threshold", long_threshold),
+                ("double-window", "edit-tap-threshold", double_window),
+            ] {
+                ui.label(RichText::new(icon::TIMER).size(style::ICON_SIZE))
+                    .on_hover_text(self.i18n.tr(key));
+                let mut t = value;
+                let spin = style::Spin::new(&mut t)
+                    .range(0.05..=10.0)
+                    .step(0.01)
+                    .suffix(" s");
+                if ui.add(spin).on_hover_text(self.i18n.tr(key)).changed() {
+                    self.set(&id, name, "float", py_float(t as f32));
+                }
+            }
+        });
+        if depth > 8 {
+            return;
+        }
+        for (group, glyph, key) in [
+            ("single-actions", icon::NUMBER_CIRCLE_ONE, "edit-single"),
+            ("double-actions", icon::NUMBER_CIRCLE_TWO, "edit-double"),
+            ("long-actions", icon::HAND_TAP, "edit-long"),
         ] {
             ui.label(RichText::new(format!("{glyph}  {}", self.i18n.tr(key))).strong());
             ui.indent((group, &id), |ui| {

@@ -18,7 +18,7 @@ fn button() -> (Profile, String) {
 }
 
 fn view(p: &Profile, root: &str) -> LaneView {
-    classify(p, root, Shape::Button, &p.use_counts())
+    classify(p, root, Shape::Button)
 }
 
 /// Lane -> the vJoy buttons its actions press.
@@ -187,14 +187,14 @@ fn once_and_value_inputs_have_one_lane() {
     let mut p = Profile::default();
     let root = p.bind(DEV, "axis", "1", "Default");
     p.add_child(&root, "actions", Action::new(&NewAction::ResponseCurve));
-    let v = classify(&p, &root, Shape::Value, &p.use_counts());
+    let v = classify(&p, &root, Shape::Value);
     let LaneView::Lanes { lanes, .. } = &v else {
         panic!()
     };
     assert_eq!(lanes.len(), 1);
     assert_eq!(lanes[0].lane, Lane::Value);
     assert_eq!(lanes[0].items.len(), 1);
-    let v = classify(&p, &root, Shape::Once, &p.use_counts());
+    let v = classify(&p, &root, Shape::Once);
     assert_eq!(v.lane(Lane::Once).unwrap().items.len(), 1);
 }
 

@@ -125,6 +125,10 @@ pub struct DevicesView {
     pub status: Option<String>,
     /// The OSC tab.
     pub osc: crate::osc_view::OscTab,
+    /// The lane editor is chosen (Settings), filled by the app.
+    pub lane_editor: bool,
+    /// The lane editor's state: made when it is switched on, dropped when off.
+    lanes: Option<Box<crate::lanes_view::LanesState>>,
 }
 
 struct Tab<'a> {
@@ -318,6 +322,9 @@ impl DevicesView {
         ops: &mut Vec<Op>,
         vjoy: &[gob_virtual::DeviceInfo],
     ) {
+        if self.lane_editor != self.lanes.is_some() {
+            self.lanes = self.lane_editor.then(Box::default);
+        }
         self.show_page(ui, i18n, profile, devices, ops, vjoy);
         // An action card made a voice command or asked for its own: open it on the Voice tab.
         let mut open = None;
@@ -1857,6 +1864,7 @@ impl DevicesView {
                     curve_presets: &self.curve_presets,
                     voice_links: Default::default(),
                     use_counts: Default::default(),
+                    lane: None,
                 };
                 let first_op = editor.ops.len();
                 for (n, cfg) in configs.iter().enumerate() {
@@ -1872,7 +1880,24 @@ impl DevicesView {
                         Kind::Key | Kind::Combo | Kind::Voice | Kind::Event => InputType::Button,
                         _ => cfg.behavior(),
                     };
-                    editor.container(ui, &cfg.root_action, "actions", 0);
+                    // The lane editor takes buttons and inputs that only fire; axes and hats,
+                    // and trees that do not fit lanes, keep the list.
+                    let shape = match key.0 {
+                        Kind::Voice | Kind::Event => Some(gob_core::lanes::Shape::Once),
+                        _ if editor.behavior == InputType::Button && !as_button => {
+                            Some(gob_core::lanes::Shape::Button)
+                        }
+                        _ => None,
+                    };
+                    let in_lanes = match (self.lanes.as_deref_mut(), shape) {
+                        (Some(lanes), Some(shape)) if configs.len() == 1 => {
+                            lanes.show(ui, &mut editor, &cfg.root_action, shape)
+                        }
+                        _ => false,
+                    };
+                    if !in_lanes {
+                        editor.container(ui, &cfg.root_action, "actions", 0);
+                    }
                 }
                 if as_button {
                     ui.add_space(4.0);
@@ -1923,6 +1948,7 @@ impl DevicesView {
                     curve_presets: &self.curve_presets,
                     voice_links: Default::default(),
                     use_counts: Default::default(),
+                    lane: None,
                 };
                 ui.horizontal(|ui| {
                     editor.add_menu(ui, None, |kind| bind(Some(kind), &layer));

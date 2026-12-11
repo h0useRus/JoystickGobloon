@@ -9,8 +9,6 @@
 //! Inputs that fire once (voice, OSC, events) have one lane, axes and hats one value lane.
 //! Trees that do not fit this shape are [`LaneView::Custom`] and keep the classic editor.
 
-use std::collections::HashMap;
-
 use crate::edit::NewAction;
 use crate::{Action, ActivationMode, Item, PRESS_PATTERN, Profile, SendMode};
 
@@ -155,14 +153,9 @@ impl LaneView {
     }
 }
 
-/// Reads `root`'s actions as lanes. `counts` = [`Profile::use_counts`]: a timer action used in
-/// other places too is not split into lanes (changing it here would change them).
-pub fn classify(
-    profile: &Profile,
-    root: &str,
-    shape: Shape,
-    counts: &HashMap<&str, usize>,
-) -> LaneView {
+/// Reads `root`'s actions as lanes. A timer action used in other places too is not split into
+/// lanes (changing it here would change them there).
+pub fn classify(profile: &Profile, root: &str, shape: Shape) -> LaneView {
     let Some(root_action) = profile.action(root) else {
         return LaneView::Custom;
     };
@@ -213,7 +206,7 @@ pub fn classify(
                 a.activation_mode(),
                 ActivationMode::Both | ActivationMode::Disallowed
             );
-            if !plain || !act || counts.get(a.id.as_str()).copied().unwrap_or(1) > 1 {
+            if !plain || !act || references(profile, &a.id) > 1 {
                 return LaneView::Custom;
             }
             Some((a.id.clone(), t))
@@ -270,6 +263,33 @@ pub fn classify(
         timed,
         lanes,
     }
+}
+
+/// How many times `id` is referenced: by other actions and as an input's root. Walks the
+/// items without allocating, as the editor asks every frame.
+fn references(profile: &Profile, id: &str) -> usize {
+    fn count(items: &[Item], id: &str) -> usize {
+        items
+            .iter()
+            .map(|i| match i {
+                Item::ActionRef(c) => usize::from(c == id),
+                Item::Group { items, .. } => count(items, id),
+                _ => 0,
+            })
+            .sum()
+    }
+    let roots = profile
+        .inputs
+        .iter()
+        .flat_map(|b| &b.configs)
+        .filter(|c| c.root_action == id)
+        .count();
+    roots
+        + profile
+            .library
+            .iter()
+            .map(|a| count(&a.items, id))
+            .sum::<usize>()
 }
 
 fn basic_lane(act: ActivationMode) -> Lane {
@@ -407,27 +427,33 @@ impl Profile {
     }
 
     /// Adds `action` at the end of `lane` of the button bound to `root`, making or changing
-    /// the timer the lane needs; sets its activation and, for a button output, a send mode
-    /// that suits the lane. Returns its id.
-    pub fn add_to_lane(&mut self, root: &str, lane: Lane, mut action: Action) -> Option<String> {
+    /// the timer the lane needs, and fits it to the lane ([`Profile::fit_to_lane`]). Returns
+    /// its id.
+    pub fn add_to_lane(&mut self, root: &str, lane: Lane, action: Action) -> Option<String> {
         let (parent, group) = self.lane_slot(root, lane)?;
+        let id = self.add_child(&parent, group, action)?;
+        self.fit_to_lane(&id, lane, true);
+        Some(id)
+    }
+
+    /// Gives an action the activation `lane` needs (unless it has none) and, for a button
+    /// output, a send mode that fits there: the lane's default when `reset_send`, else only
+    /// when the one it has does not fit.
+    pub fn fit_to_lane(&mut self, id: &str, lane: Lane, reset_send: bool) {
         let act = match lane {
             Lane::Press => "press",
             Lane::Release => "release",
             _ => "both",
         };
-        if action
-            .str("activation-mode")
-            .is_some_and(|a| a != "disallowed")
-        {
-            action.set("activation-mode", "activation-mode", act);
+        let Some(a) = self.action_mut(id) else {
+            return;
+        };
+        if a.str("activation-mode").is_some_and(|a| a != "disallowed") {
+            a.set("activation-mode", "activation-mode", act);
         }
-        let send = has_send_mode(&action).then(|| default_send(lane));
-        let id = self.add_child(&parent, group, action)?;
-        if let Some(mode) = send {
-            self.set_send_mode(&id, mode);
+        if has_send_mode(a) && (reset_send || allowed_send(lane, a.button_send().mode).is_err()) {
+            self.set_send_mode(id, default_send(lane));
         }
-        Some(id)
     }
 
     /// Moves the lane action `id` (the `index`-th child of its group) to `lane`: activation and
@@ -457,22 +483,7 @@ impl Profile {
         if let Some(a) = self.action_mut(&parent) {
             a.group_mut(group).push(Item::ActionRef(id.clone()));
         }
-        let act = match lane {
-            Lane::Press => "press",
-            Lane::Release => "release",
-            _ => "both",
-        };
-        if let Some(a) = self.action_mut(&id)
-            && a.str("activation-mode").is_some_and(|a| a != "disallowed")
-        {
-            a.set("activation-mode", "activation-mode", act);
-        }
-        if let Some(a) = self.action(&id)
-            && has_send_mode(a)
-            && allowed_send(lane, a.button_send().mode).is_err()
-        {
-            self.set_send_mode(&id, default_send(lane));
-        }
+        self.fit_to_lane(&id, lane, false);
         self.tidy_lanes(root);
         true
     }
@@ -550,9 +561,9 @@ impl Profile {
         ))
     }
 
-    /// Where `lane`'s actions go, making the timer it needs or turning a tempo or double-tap
+    /// Where `lane`'s actions go (parent and child group), making the timer it needs or turning a tempo or double-tap
     /// into a press pattern when the other pair is wanted too.
-    fn lane_slot(&mut self, root: &str, lane: Lane) -> Option<(String, &'static str)> {
+    pub fn lane_slot(&mut self, root: &str, lane: Lane) -> Option<(String, &'static str)> {
         if !lane.is_timed() {
             return self.action(root).map(|_| (root.into(), "actions"));
         }
