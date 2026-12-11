@@ -689,7 +689,7 @@ update-install-error = Could not install the update: { $error }
 viewer-picture = Picture
 viewer-history = Axes over time
 viewer-current = Axes now
-viewer-buttons = Buttons and hats
+viewer-buttons = Hats and buttons
 viewer-axis = Axis { $n }
 
 # vJoy configuration

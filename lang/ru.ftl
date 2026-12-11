@@ -697,7 +697,7 @@ update-install-error = Не удалось установить обновлен
 viewer-picture = Изображение
 viewer-history = Оси во времени
 viewer-current = Оси сейчас
-viewer-buttons = Кнопки и хатки
+viewer-buttons = Хатки и кнопки
 viewer-axis = Ось { $n }
 
 # vJoy configuration

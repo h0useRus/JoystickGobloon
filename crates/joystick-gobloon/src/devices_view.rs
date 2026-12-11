@@ -22,11 +22,12 @@ const AXIS_MOVE: f32 = 0.25;
 /// Width of the input name in the list.
 const NAME_WIDTH: f32 = 104.0;
 
+/// The order inputs are listed in: axes, hats, then buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Kind {
     Axis,
-    Button,
     Hat,
+    Button,
     /// Keyboard key; the id is Gremlin's `extended << 8 | scan code`.
     Key,
     /// Key combination; the id is the combination's.

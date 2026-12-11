@@ -689,7 +689,7 @@ update-install-error = Das Update konnte nicht installiert werden: { $error }
 viewer-picture = Bild
 viewer-history = Achsen im Zeitverlauf
 viewer-current = Achsen jetzt
-viewer-buttons = Tasten und Coolie-Hats
+viewer-buttons = Coolie-Hats und Tasten
 viewer-axis = Achse { $n }
 
 # vJoy configuration
