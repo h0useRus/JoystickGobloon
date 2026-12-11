@@ -1329,9 +1329,13 @@ lane-why-value-only = Только для осей и хаток
 lane-why-button-only = Только для кнопок
 lane-why-use-lanes = Вместо этого включите его моменты в строке «Когда»
 lane-move = Перенести на другую дорожку
-lane-clear-title = Удалить эти действия?
-lane-clear-text = Выключение «{ $lane }» удалит действий: { $count }.
-lane-clear-ok = Удалить
+lane-clear-title = Выключить «{ $lane }»?
+lane-clear-text = { $count ->
+    [one] Будет удалено { $count } действие.
+    [few] Будут удалены { $count } действия.
+   *[other] Будут удалены { $count } действий.
+}
+lane-clear-ok = Выключить
 modes-color = Цвет режима
 modes-color-reset = Вернуть цвет акцента
 lane-once-note = Этот вход срабатывает один раз — нажатие и отпускание вместе, поэтому строки «Когда» нет. Всё ниже выполняется при каждом срабатывании.

@@ -1321,9 +1321,12 @@ lane-why-value-only = Solo para ejes y hats
 lane-why-button-only = Solo para botones
 lane-why-use-lanes = En su lugar, activa sus momentos en la barra Cuándo
 lane-move = Mover a otro carril
-lane-clear-title = ¿Quitar estas acciones?
-lane-clear-text = Desactivar { $lane } quita { $count } acción(es).
-lane-clear-ok = Quitar
+lane-clear-title = ¿Desactivar «{ $lane }»?
+lane-clear-text = { $count ->
+    [one] Se quitará su acción.
+   *[other] Se quitarán sus { $count } acciones.
+}
+lane-clear-ok = Desactivar
 modes-color = Color del modo
 modes-color-reset = Volver al color de acento
 lane-once-note = Esta entrada se activa una vez, pulsar y soltar juntos, así que no tiene barra Cuándo. Todo lo de abajo se ejecuta cada vez que se activa.

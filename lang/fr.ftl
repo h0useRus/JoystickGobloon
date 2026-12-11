@@ -1321,9 +1321,12 @@ lane-why-value-only = Pour les axes et chapeaux uniquement
 lane-why-button-only = Pour les boutons uniquement
 lane-why-use-lanes = Activez plutôt ses moments dans la barre Quand
 lane-move = Déplacer vers un autre couloir
-lane-clear-title = Supprimer ces actions ?
-lane-clear-text = Désactiver { $lane } supprime { $count } action(s).
-lane-clear-ok = Supprimer
+lane-clear-title = Désactiver « { $lane } » ?
+lane-clear-text = { $count ->
+    [one] Son action sera supprimée.
+   *[other] Ses { $count } actions seront supprimées.
+}
+lane-clear-ok = Désactiver
 modes-color = Couleur du mode
 modes-color-reset = Revenir à la couleur d'accent
 lane-once-note = Cette entrée se déclenche une fois, appui et relâchement ensemble, elle n'a donc pas de barre Quand. Tout ce qui suit s'exécute à chaque déclenchement.

@@ -1321,9 +1321,12 @@ lane-why-value-only = Nur für Achsen und Hats
 lane-why-button-only = Nur für Tasten
 lane-why-use-lanes = Stattdessen seine Momente in der Wann-Leiste einschalten
 lane-move = In eine andere Spur verschieben
-lane-clear-title = Diese Aktionen entfernen?
-lane-clear-text = Ausschalten von { $lane } entfernt { $count } Aktion(en).
-lane-clear-ok = Entfernen
+lane-clear-title = „{ $lane }“ ausschalten?
+lane-clear-text = { $count ->
+    [one] Seine Aktion wird entfernt.
+   *[other] Seine { $count } Aktionen werden entfernt.
+}
+lane-clear-ok = Ausschalten
 modes-color = Farbe des Modus
 modes-color-reset = Zurück zur Akzentfarbe
 lane-once-note = Diese Eingabe löst einmal aus, Drücken und Loslassen zusammen, daher gibt es keine Wann-Leiste. Alles unten läuft bei jedem Auslösen.

@@ -1321,9 +1321,12 @@ lane-why-value-only = For axes and hats only
 lane-why-button-only = For buttons only
 lane-why-use-lanes = Switch on its moments in the When bar instead
 lane-move = Move to another lane
-lane-clear-title = Remove these actions?
-lane-clear-text = Switching off { $lane } removes its { $count } action(s).
-lane-clear-ok = Remove
+lane-clear-title = Switch off “{ $lane }”?
+lane-clear-text = { $count ->
+    [one] Its action will be removed.
+   *[other] Its { $count } actions will be removed.
+}
+lane-clear-ok = Switch off
 modes-color = Mode colour
 modes-color-reset = Back to the accent colour
 lane-once-note = This input fires once, a press and its release together, so it has no When bar. Everything below runs each time it fires.

@@ -22,6 +22,7 @@ use crate::action_editor::{AddKind, Editor, LaneCard, Op, kind_name};
 use crate::style::{self, icon};
 
 /// Where the shown input's actions come from.
+#[derive(Clone)]
 pub enum Place<'a> {
     /// Its own actions in the shown mode; `parent` = the mode's parent, which "Use <parent>'s
     /// again" (`unbind`) goes back to. An axis or hat bound only for its ranges has no `root`
@@ -49,6 +50,9 @@ pub struct LanesState {
     opened: HashSet<(String, Lane)>,
     /// A moment with actions is being switched off: asked first.
     confirm: Option<Confirm>,
+    /// The frame the question was last drawn in: an axis draws its lanes and each range's,
+    /// but the question shows once.
+    asked_in: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -360,6 +364,11 @@ impl LanesState {
         let Some(confirm) = self.confirm.clone() else {
             return;
         };
+        let frame = ctx.cumulative_frame_nr();
+        if self.asked_in == Some(frame) {
+            return;
+        }
+        self.asked_in = Some(frame);
         let i18n = editor.i18n;
         let (name, count) = match &confirm {
             Confirm::Lane { lane, count, .. } => {
@@ -369,11 +378,9 @@ impl LanesState {
         };
         let mut answer = None;
         let modal = style::modal(ctx, "lane-clear").show(ctx, |ui| {
-            style::dialog_title(ui, Some((icon::TRASH, None)), &i18n.tr("lane-clear-title"));
-            ui.label(i18n.trf(
-                "lane-clear-text",
-                &[("lane", name.into()), ("count", count.into())],
-            ));
+            let title = i18n.trf("lane-clear-title", &[("lane", name.into())]);
+            style::dialog_title(ui, Some((icon::TRASH, None)), &title);
+            ui.label(i18n.trf("lane-clear-text", &[("count", count.into())]));
             answer = style::dialog_buttons(
                 ui,
                 &[
@@ -957,6 +964,8 @@ mod tests {
         ops: Vec<Op>,
         fits: Option<bool>,
         shape: Shape,
+        /// How many times the lanes are drawn per frame (an axis draws them per range too).
+        draws: usize,
     }
 
     fn vjoy(button: u32) -> Action {
@@ -998,6 +1007,7 @@ mod tests {
             ops: Vec::new(),
             fits: None,
             shape,
+            draws: 1,
         };
         let leds = HashSet::new();
         let names = HashMap::new();
@@ -1064,6 +1074,11 @@ mod tests {
                         },
                         Kind::Unbound => Place::Unbound { bind: bind_op() },
                     };
+                    for n in 1..s.draws {
+                        ui.push_id(n, |ui| {
+                            s.lanes.show(ui, &mut editor, &shown, place.clone());
+                        });
+                    }
                     s.fits = Some(s.lanes.show(ui, &mut editor, &shown, place));
                 },
                 state,
@@ -1177,6 +1192,36 @@ mod tests {
         assert!(
             summary.right() <= buttons_left,
             "summary {summary:?} runs under the buttons from {buttons_left}"
+        );
+    }
+
+    #[test]
+    fn switching_off_a_lane_asks_once_even_when_drawn_twice() {
+        let mut p = Profile::default();
+        let root = p.bind(DEV, "axis", "1", "Default");
+        p.add_child(&root, "actions", Action::new(&NewAction::ResponseCurve));
+        p.add_child(&root, "actions", Action::new(&NewAction::Description));
+        let mut h = harness_shaped(p, root, Kind::Own, Shape::Value);
+        h.state_mut().draws = 2;
+        h.run_steps(2);
+        h.get_all_by_label("While moving").next().unwrap().click();
+        h.run_steps(3);
+        assert_eq!(
+            h.query_all_by_label("Switch off “While moving”?").count(),
+            1
+        );
+        h.get_by_label("Its 2 actions will be removed.");
+        h.get_by_label("Switch off").click();
+        h.run_steps(2);
+        assert!(
+            matches!(
+                h.state().ops.as_slice(),
+                [Op::ClearLane {
+                    lane: Lane::Value,
+                    ..
+                }]
+            ),
+            "one clear"
         );
     }
 
