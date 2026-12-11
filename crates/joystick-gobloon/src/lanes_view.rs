@@ -775,31 +775,65 @@ fn card(
         .inner_margin(egui::Margin::symmetric(12, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                // The buttons first, so the title and summary get only the width left and
-                // are cut short instead of running under them.
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Folded cards show only their head; kept per action across restarts.
+            let fold_id = egui::Id::unique(("lane-card-folded", id));
+            let mut folded = ui.data_mut(|d| *d.get_persisted_mut_or(fold_id, false));
+            let summary = crate::devices_view::chip_text(i18n, action, shown.vjoy_names);
+            let detail = summary.split_once(": ").map(|(_, d)| d.to_string());
+            let title = action
+                .label()
+                .filter(|l| !l.is_empty() && *l != "None")
+                .map_or_else(|| kind_name(i18n, &action.kind), String::from);
+            // The buttons first, so the title and summary get only the width left and are cut
+            // short instead of running under them; everything centred on one line.
+            let height =
+                ui.spacing()
+                    .interact_size
+                    .y
+                    .max(if detail.is_some() { 34.0 } else { 0.0 });
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), height),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
                     card_buttons(ui, editor, items, index, action);
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let (glyph, tip) = if folded {
+                            (icon::CARET_RIGHT, "lane-card-unfold")
+                        } else {
+                            (icon::CARET_DOWN, "lane-card-fold")
+                        };
+                        if style::icon_button(ui, true, glyph, &i18n.tr(tip)).clicked() {
+                            folded = !folded;
+                            ui.data_mut(|d| d.insert_persisted(fold_id, folded));
+                        }
                         tag(ui, i18n, action);
-                        let summary =
-                            crate::devices_view::chip_text(i18n, action, shown.vjoy_names);
-                        let title = action
-                            .label()
-                            .filter(|l| !l.is_empty() && *l != "None")
-                            .map_or_else(|| kind_name(i18n, &action.kind), String::from);
-                        ui.vertical(|ui| {
-                            ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
-                            if let Some((_, detail)) = summary.split_once(": ") {
-                                ui.add(
-                                    egui::Label::new(RichText::new(detail).small().weak())
-                                        .truncate(),
-                                );
+                        let title = egui::Label::new(RichText::new(title).strong()).truncate();
+                        match &detail {
+                            None => {
+                                ui.add(title);
                             }
-                        });
+                            Some(detail) => {
+                                ui.vertical(|ui| {
+                                    // Both lines together centred on the row.
+                                    let block = ui.text_style_height(&egui::TextStyle::Body)
+                                        + 2.0
+                                        + ui.text_style_height(&egui::TextStyle::Small);
+                                    ui.add_space(((ui.available_height() - block) / 2.0).max(0.0));
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    ui.add(title);
+                                    ui.add(
+                                        egui::Label::new(RichText::new(detail).small().weak())
+                                            .truncate(),
+                                    );
+                                });
+                            }
+                        }
                     });
-                });
-            });
+                },
+            );
+            if folded {
+                return;
+            }
             if is_button_output(action) {
                 ui.horizontal_wrapped(|ui| {
                     for (kind, key) in OUTPUTS {
@@ -1222,6 +1256,53 @@ mod tests {
                 }]
             ),
             "one clear"
+        );
+    }
+
+    #[test]
+    fn a_card_head_is_on_one_line_and_folds() {
+        let mut p = Profile::default();
+        let root = p.bind(DEV, "axis", "1", "Default");
+        p.add_child(&root, "actions", Action::new(&NewAction::ResponseCurve));
+        let mut h = harness_shaped(p, root, Kind::Own, Shape::Value);
+        let tag = h.get_by_label("Shape").rect();
+        let title = h.get_by_label("Response curve").rect();
+        // The fold button is the caret on the left; the one on the right moves the card down.
+        let fold = h
+            .get_all_by_label(crate::style::icon::CARET_DOWN)
+            .map(|n| n.rect())
+            .min_by(|a, b| a.left().total_cmp(&b.left()))
+            .unwrap();
+        for (name, r) in [("title", title), ("fold", fold)] {
+            assert!(
+                (r.center().y - tag.center().y).abs() <= 1.5,
+                "{name} {r:?} not centred on the tag {tag:?}"
+            );
+        }
+        h.get_by_label("Symmetric");
+        h.get_all_by_label(crate::style::icon::CARET_DOWN)
+            .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+            .unwrap()
+            .click();
+        h.run_steps(2);
+        assert!(h.query_by_label("Symmetric").is_none(), "folded: no body");
+        h.get_by_label("Response curve");
+        h.get_by_label(crate::style::icon::CARET_RIGHT).click();
+        h.run_steps(2);
+        h.get_by_label("Symmetric");
+    }
+
+    #[test]
+    fn a_two_line_head_is_centred_on_the_tag() {
+        let (p, root) = button_with(&[(Lane::Held, 3)]);
+        let h = harness(p, root, Kind::Own);
+        let tag = h.get_by_label("Output").rect();
+        let title = h.get_by_label("Map to virtual stick").rect();
+        let below = h.get_by_label("vJoy #1 B3").rect();
+        let middle = (title.top() + below.bottom()) / 2.0;
+        assert!(
+            (middle - tag.center().y).abs() <= 2.0,
+            "lines {title:?} {below:?} not centred on the tag {tag:?}"
         );
     }
 

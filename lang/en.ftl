@@ -1368,3 +1368,5 @@ lane-range-hat = In a direction
 lane-range-hat-tip = Acts as a button while the hat points one of the chosen ways: each set gets its own When bar
 lane-add-range = Add a range
 lane-add-range-hat = Add directions
+lane-card-fold = Fold
+lane-card-unfold = Unfold

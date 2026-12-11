@@ -1368,3 +1368,5 @@ lane-range-hat = In einer Richtung
 lane-range-hat-tip = Wirkt als Taste, solange der Coolie-Hat in eine der gewählten Richtungen zeigt: jede Auswahl bekommt ihre eigene Wann-Leiste
 lane-add-range = Bereich hinzufügen
 lane-add-range-hat = Richtungen hinzufügen
+lane-card-fold = Einklappen
+lane-card-unfold = Ausklappen

@@ -1368,3 +1368,5 @@ lane-range-hat = Dans une direction
 lane-range-hat-tip = Agit comme un bouton tant que le chapeau pointe dans l’une des directions choisies : chaque ensemble a sa propre barre Quand
 lane-add-range = Ajouter une plage
 lane-add-range-hat = Ajouter des directions
+lane-card-fold = Replier
+lane-card-unfold = Déplier

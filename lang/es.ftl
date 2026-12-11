@@ -1368,3 +1368,5 @@ lane-range-hat = En una dirección
 lane-range-hat-tip = Actúa como botón mientras la cruceta apunta en una de las direcciones elegidas: cada grupo tiene su propia barra Cuándo
 lane-add-range = Añadir un rango
 lane-add-range-hat = Añadir direcciones
+lane-card-fold = Contraer
+lane-card-unfold = Expandir

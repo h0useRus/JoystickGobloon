@@ -1353,3 +1353,5 @@ lane-range-hat = 朝某方向
 lane-range-hat-tip = 苦力帽指向所选方向之一时当作按钮：每组都有自己的“何时”栏
 lane-add-range = 添加区间
 lane-add-range-hat = 添加方向
+lane-card-fold = 折叠
+lane-card-unfold = 展开

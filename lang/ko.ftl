@@ -1353,3 +1353,5 @@ lane-range-hat = 방향으로
 lane-range-hat-tip = 햇 스위치가 선택한 방향 중 하나를 가리키는 동안 버튼처럼 동작합니다: 묶음마다 자체 언제 막대가 있습니다
 lane-add-range = 범위 추가
 lane-add-range-hat = 방향 추가
+lane-card-fold = 접기
+lane-card-unfold = 펼치기
