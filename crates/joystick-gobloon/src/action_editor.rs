@@ -775,6 +775,7 @@ impl Editor<'_> {
         ui: &mut egui::Ui,
         cfg: &ActionConfig,
         input_type: &str,
+        switch: bool,
         removable: bool,
     ) {
         let ty = InputType::parse(input_type);
@@ -786,10 +787,11 @@ impl Editor<'_> {
         };
         ui.horizontal_wrapped(|ui| {
             let mut on = current.is_some();
-            if ui
-                .add(style::switch(&mut on, self.i18n.tr("vb-as-button")))
-                .on_hover_text(self.i18n.tr("vb-as-button-tip"))
-                .changed()
+            if switch
+                && ui
+                    .add(style::switch(&mut on, self.i18n.tr("vb-as-button")))
+                    .on_hover_text(self.i18n.tr("vb-as-button-tip"))
+                    .changed()
             {
                 let button = if on {
                     VirtualButton::default_for(ty)

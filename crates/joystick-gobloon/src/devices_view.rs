@@ -14,6 +14,7 @@ use gob_input::{DeviceState, InputEvent};
 use crate::action_editor::{Editor, Op};
 use crate::profile_view::{LoadedProfile, action_tree};
 use crate::style::{self, icon};
+use gob_core::lanes::Shape;
 
 const LIVE_WIDTH: f32 = 110.0;
 /// Axis change (of -1..1) that counts as using the axis, like pressing a button.
@@ -1585,15 +1586,15 @@ impl DevicesView {
         };
         // Axes and hats can also run actions as a button.
         let as_button = matches!(behavior, InputType::Axis | InputType::Hat);
-        // The lane editor takes buttons and inputs that only fire; axes and hats keep the list.
-        // The lane editor takes buttons, inputs that only fire and axes (sliders too); hats
-        // keep the list.
+        // The lane editor's shape of the input: buttons, inputs that only fire, and axes
+        // (sliders too) and hats with their ranges run as buttons.
         let lane_shape = match key.0 {
-            Kind::Voice | Kind::Event => Some(gob_core::lanes::Shape::Once),
-            _ if behavior == InputType::Button => Some(gob_core::lanes::Shape::Button),
-            Kind::Axis => Some(gob_core::lanes::Shape::Value),
+            Kind::Voice | Kind::Event => Some(Shape::Once),
+            _ if behavior == InputType::Button => Some(Shape::Button),
+            Kind::Axis | Kind::Hat => Some(Shape::Value),
             _ => None,
         };
+        let hat = behavior == InputType::Hat;
         let lane_input = format!("{device}/{input_type}/{}/{mode}", key.1);
         let button_sequence = |layer: &Layer| {
             VirtualButton::default_for(behavior).map(|button| Op::AddButtonSequence {
@@ -1603,7 +1604,37 @@ impl DevicesView {
                 input_id: key.1.to_string(),
                 mode: mode.clone(),
                 layer: layer.clone(),
-                button,
+                button: Some(button),
+            })
+        };
+        // The sequence of an axis or hat that follows it, for one bound only for its ranges.
+        let value_sequence = |layer: &Layer| Op::AddButtonSequence {
+            device: device.clone(),
+            name: tab.name.to_string(),
+            input_type: input_type.into(),
+            input_id: key.1.to_string(),
+            mode: mode.clone(),
+            layer: layer.clone(),
+            button: None,
+        };
+        // An axis' or hat's ranges run as buttons, for its When bar.
+        let ranges = |configs: &[ActionConfig], layer: &Layer| {
+            let ranges: Vec<&ActionConfig> = configs
+                .iter()
+                .filter(|c| c.behavior() == InputType::Button)
+                .collect();
+            Some(crate::lanes_view::Ranges {
+                count: ranges.len(),
+                actions: ranges
+                    .iter()
+                    .filter_map(|c| p_action_count(profile, &c.root_action))
+                    .sum(),
+                add: button_sequence(layer)?,
+                remove: ranges
+                    .iter()
+                    .map(|c| Op::RemoveSequence(c.root_action.clone()))
+                    .collect(),
+                hat,
             })
         };
 
@@ -1885,63 +1916,122 @@ impl DevicesView {
                     lane: None,
                 };
                 let first_op = editor.ops.len();
-                for (n, cfg) in configs.iter().enumerate() {
-                    if n > 0 {
+                let unbind = Op::Unbind {
+                    device: b.device_id.clone(),
+                    input_type: b.input_type.clone(),
+                    input_id: b.input_id.clone(),
+                    mode: b.mode.clone(),
+                    layer: layer.clone(),
+                };
+                let values: Vec<&ActionConfig> = configs
+                    .iter()
+                    .filter(|c| c.behavior() != InputType::Button)
+                    .collect();
+                if lane_shape == Some(Shape::Value)
+                    && values.len() <= 1
+                    && let Some(lanes) = self.lanes.as_deref_mut()
+                {
+                    // An axis or hat: a When bar with its value lane and its ranges, each range
+                    // with a When bar of its own.
+                    let value = values.first().map(|c| c.root_action.as_str());
+                    let mut shown = lanes_shown(
+                        &p.profile,
+                        &mode,
+                        Shape::Value,
+                        &lane_input,
+                        &self.vjoy_names,
+                        ui,
+                    );
+                    shown.ranges = ranges(&configs, &layer);
+                    let place = crate::lanes_view::Place::Own {
+                        root: value,
+                        parent: mode_parent(&p.profile, &b.mode),
+                        unbind: unbind.clone(),
+                        add: Some(value_sequence(&layer)),
+                    };
+                    editor.behavior = behavior;
+                    if !lanes.show(ui, &mut editor, &shown, place)
+                        && let Some(value) = value
+                    {
+                        editor.container(ui, value, "actions", 0);
+                    }
+                    let mut count = 0;
+                    for (n, cfg) in configs.iter().enumerate() {
+                        if cfg.behavior() != InputType::Button {
+                            continue;
+                        }
+                        count += 1;
                         ui.separator();
+                        crate::lanes_view::range_header(ui, &mut editor, cfg, &b.input_type);
+                        editor.behavior = InputType::Button;
+                        let shown = lanes_shown(
+                            &p.profile,
+                            &mode,
+                            Shape::Button,
+                            &format!("{lane_input}/{n}"),
+                            &self.vjoy_names,
+                            ui,
+                        );
+                        let place = crate::lanes_view::Place::Own {
+                            root: Some(&cfg.root_action),
+                            parent: None,
+                            unbind: unbind.clone(),
+                            add: None,
+                        };
+                        if !lanes.show(ui, &mut editor, &shown, place) {
+                            editor.container(ui, &cfg.root_action, "actions", 0);
+                        }
+                    }
+                    if count > 0 && crate::lanes_view::add_range_clicked(ui, i18n, hat) {
+                        editor.ops.extend(button_sequence(&layer));
+                    }
+                } else {
+                    for (n, cfg) in configs.iter().enumerate() {
+                        if n > 0 {
+                            ui.separator();
+                        }
+                        if as_button {
+                            editor.sequence_header(ui, cfg, &b.input_type, true, configs.len() > 1);
+                        }
+                        // Keys and voice commands act like buttons, also in profiles that
+                        // stored their own input type as the behavior.
+                        editor.behavior = match key.0 {
+                            Kind::Key | Kind::Combo | Kind::Voice | Kind::Event => {
+                                InputType::Button
+                            }
+                            _ => cfg.behavior(),
+                        };
+                        let place = crate::lanes_view::Place::Own {
+                            root: Some(&cfg.root_action),
+                            parent: mode_parent(&p.profile, &b.mode),
+                            unbind: unbind.clone(),
+                            add: None,
+                        };
+                        let shape = lane_shape.filter(|s| *s != Shape::Value);
+                        let in_lanes = configs.len() == 1
+                            && match (self.lanes.as_deref_mut(), shape) {
+                                (Some(lanes), Some(shape)) => {
+                                    let shown = lanes_shown(
+                                        &p.profile,
+                                        &mode,
+                                        shape,
+                                        &lane_input,
+                                        &self.vjoy_names,
+                                        ui,
+                                    );
+                                    lanes.show(ui, &mut editor, &shown, place)
+                                }
+                                _ => false,
+                            };
+                        if !in_lanes {
+                            editor.container(ui, &cfg.root_action, "actions", 0);
+                        }
                     }
                     if as_button {
-                        editor.sequence_header(ui, cfg, &b.input_type, configs.len() > 1);
-                    }
-                    // Keys and voice commands act like buttons, also in profiles that stored
-                    // their own input type as the behavior.
-                    editor.behavior = match key.0 {
-                        Kind::Key | Kind::Combo | Kind::Voice | Kind::Event => InputType::Button,
-                        _ => cfg.behavior(),
-                    };
-                    // An axis' own value lane, and a button lane per range used as a button.
-                    let shape = match (lane_shape, editor.behavior) {
-                        (Some(gob_core::lanes::Shape::Value), InputType::Button) => {
-                            Some(gob_core::lanes::Shape::Button)
+                        ui.add_space(4.0);
+                        if add_sequence_clicked(ui, i18n) {
+                            editor.ops.extend(button_sequence(&layer));
                         }
-                        (Some(gob_core::lanes::Shape::Value), InputType::Axis) => lane_shape,
-                        (Some(gob_core::lanes::Shape::Value), _) => None,
-                        (shape, _) => shape,
-                    };
-                    let place = crate::lanes_view::Place::Own {
-                        root: &cfg.root_action,
-                        // "Use <parent>'s again" once, above the first sequence.
-                        parent: mode_parent(&p.profile, &b.mode).filter(|_| n == 0),
-                        unbind: Op::Unbind {
-                            device: b.device_id.clone(),
-                            input_type: b.input_type.clone(),
-                            input_id: b.input_id.clone(),
-                            mode: b.mode.clone(),
-                            layer: layer.clone(),
-                        },
-                    };
-                    let in_lanes = (configs.len() == 1 || as_button)
-                        && match (self.lanes.as_deref_mut(), shape) {
-                            (Some(lanes), Some(shape)) => {
-                                let shown = lanes_shown(
-                                    &p.profile,
-                                    &mode,
-                                    shape,
-                                    &format!("{lane_input}/{n}"),
-                                    &self.vjoy_names,
-                                    ui,
-                                );
-                                lanes.show(ui, &mut editor, &shown, place)
-                            }
-                            _ => false,
-                        };
-                    if !in_lanes {
-                        editor.container(ui, &cfg.root_action, "actions", 0);
-                    }
-                }
-                if as_button {
-                    ui.add_space(4.0);
-                    if add_sequence_clicked(ui, i18n) {
-                        editor.ops.extend(button_sequence(&layer));
                     }
                 }
                 self.follow_moved_axis(&p.profile, &ops[first_op..], &b.device_id, key);
@@ -1956,11 +2046,14 @@ impl DevicesView {
                     .weak(),
                 );
                 let configs = in_layer(b);
+                // An axis or hat inherited with ranges keeps the list.
                 let in_lanes = configs.len() == 1
+                    && (lane_shape != Some(Shape::Value)
+                        || configs[0].behavior() != InputType::Button)
                     && match (self.lanes.as_deref_mut(), lane_shape) {
                         (Some(lanes), Some(shape)) => {
                             let root = &configs[0].root_action;
-                            let shown = lanes_shown(
+                            let mut shown = lanes_shown(
                                 &p.profile,
                                 &mode,
                                 shape,
@@ -1968,6 +2061,9 @@ impl DevicesView {
                                 &self.vjoy_names,
                                 ui,
                             );
+                            if shape == Shape::Value {
+                                shown.ranges = ranges(&configs, &layer);
+                            }
                             let place = crate::lanes_view::Place::Inherited {
                                 root,
                                 from: &b.mode,
@@ -2039,7 +2135,7 @@ impl DevicesView {
                 };
                 let in_lanes = match (self.lanes.as_deref_mut(), lane_shape) {
                     (Some(lanes), Some(shape)) => {
-                        let shown = lanes_shown(
+                        let mut shown = lanes_shown(
                             &p.profile,
                             &mode,
                             shape,
@@ -2047,6 +2143,9 @@ impl DevicesView {
                             &self.vjoy_names,
                             ui,
                         );
+                        if shape == Shape::Value {
+                            shown.ranges = ranges(&[], &layer);
+                        }
                         let place = crate::lanes_view::Place::Unbound {
                             bind: bind(None, &layer),
                         };
@@ -2357,7 +2456,13 @@ fn lanes_shown<'a>(
         mode,
         color: mode_color(profile, mode, ui),
         vjoy_names,
+        ranges: None,
     }
+}
+
+/// How many actions a sequence's root holds directly.
+fn p_action_count(profile: Option<&LoadedProfile>, root: &str) -> Option<usize> {
+    Some(profile?.profile.action(root)?.children("actions").len())
 }
 
 /// Copies of an inherited binding's actions, to make them the shown mode's own.

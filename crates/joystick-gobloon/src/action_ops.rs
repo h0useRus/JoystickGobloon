@@ -52,6 +52,36 @@ fn add_to(p: &mut Profile, parent: &str, group: &str, kind: &AddKind) {
 }
 
 /// Adds to a lane of the button bound to `root`, then fits what was added to the lane.
+/// Applies [`Op::AddButtonSequence`]; returns the new sequence's root.
+fn add_sequence(p: &mut Profile, op: Op) -> Option<String> {
+    let Op::AddButtonSequence {
+        device,
+        name,
+        input_type,
+        input_id,
+        mode,
+        layer,
+        button,
+    } = op
+    else {
+        return None;
+    };
+    list_device(p, &device, name);
+    let added = p.add_sequence(
+        &device,
+        &input_type,
+        &input_id,
+        &mode,
+        &layer,
+        button.as_ref(),
+    );
+    Some(added.unwrap_or_else(|| {
+        let root = p.bind_layer(&device, &input_type, &input_id, &mode, &layer);
+        p.set_virtual_button(&root, &input_type, button.as_ref());
+        root
+    }))
+}
+
 fn add_to_lane(p: &mut Profile, root: &str, lane: gob_core::lanes::Lane, action: &AddKind) {
     let Some((parent, group)) = p.lane_slot(root, lane) else {
         return;
@@ -119,7 +149,8 @@ pub enum Op {
         input_type: String,
         button: Option<VirtualButton>,
     },
-    /// Adds an action sequence running as `button` to an input's layer, binding it if needed.
+    /// Adds an action sequence running as `button` (or as the input itself: `None`) to an
+    /// input's layer, binding it if needed.
     AddButtonSequence {
         device: String,
         name: String,
@@ -127,7 +158,7 @@ pub enum Op {
         input_id: String,
         mode: String,
         layer: Layer,
-        button: VirtualButton,
+        button: Option<VirtualButton>,
     },
     /// Removes one action sequence (the binding's layer with its last one).
     RemoveSequence(String),
@@ -527,28 +558,8 @@ pub fn apply(p: &mut Profile, op: Op) {
             input_type,
             button,
         } => p.set_virtual_button(&root, &input_type, button.as_ref()),
-        Op::AddButtonSequence {
-            device,
-            name,
-            input_type,
-            input_id,
-            mode,
-            layer,
-            button,
-        } => {
-            list_device(p, &device, name);
-            let added = p.add_sequence(
-                &device,
-                &input_type,
-                &input_id,
-                &mode,
-                &layer,
-                Some(&button),
-            );
-            if added.is_none() {
-                let root = p.bind_layer(&device, &input_type, &input_id, &mode, &layer);
-                p.set_virtual_button(&root, &input_type, Some(&button));
-            }
+        add @ Op::AddButtonSequence { .. } => {
+            add_sequence(p, add);
         }
         Op::RemoveSequence(root) => p.remove_sequence(&root),
         Op::Add {
@@ -599,18 +610,23 @@ pub fn apply(p: &mut Profile, op: Op) {
         } => p.move_child(&parent, &group, from, to),
         Op::AddToLane { root, lane, action } => add_to_lane(p, &root, lane, &action),
         Op::BindToLane { bind, lane, action } => {
-            if let Op::Bind {
-                device,
-                name,
-                input_type,
-                input_id,
-                mode,
-                layer,
-                ..
-            } = *bind
-            {
-                list_device(p, &device, name);
-                let root = p.bind_layer(&device, &input_type, &input_id, &mode, &layer);
+            let root = match *bind {
+                Op::Bind {
+                    device,
+                    name,
+                    input_type,
+                    input_id,
+                    mode,
+                    layer,
+                    ..
+                } => {
+                    list_device(p, &device, name);
+                    Some(p.bind_layer(&device, &input_type, &input_id, &mode, &layer))
+                }
+                add @ Op::AddButtonSequence { .. } => add_sequence(p, add),
+                _ => None,
+            };
+            if let Some(root) = root {
                 add_to_lane(p, &root, lane, &action);
             }
         }

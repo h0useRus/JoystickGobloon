@@ -229,3 +229,13 @@ fn allowed_table() {
         assert_eq!(allowed_send(lane, default_send(lane)), Ok(()), "{lane:?}");
     }
 }
+
+#[test]
+fn clearing_an_axis_lane_removes_all_its_actions() {
+    let mut p = Profile::default();
+    let root = p.bind(DEV, "axis", "1", "Default");
+    p.add_child(&root, "actions", Action::new(&NewAction::ResponseCurve));
+    p.add_child(&root, "actions", Action::new(&NewAction::Description));
+    p.clear_lane(&root, Lane::Value);
+    assert!(p.action(&root).unwrap().children("actions").is_empty());
+}

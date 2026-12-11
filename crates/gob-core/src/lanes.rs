@@ -500,10 +500,12 @@ impl Profile {
             }
         } else if let Some(a) = self.action(root) {
             let ids: Vec<String> = a.children("actions");
+            // An axis' or hat's lane, and the lane of an input that only fires, hold them all.
+            let all = matches!(lane, Lane::Value | Lane::Once);
             let keep: Vec<bool> = ids
                 .iter()
                 .map(|c| {
-                    self.action(c).is_none_or(|a| {
+                    !all && self.action(c).is_none_or(|a| {
                         Timed::of(&a.kind).is_some() || basic_lane(a.activation_mode()) != lane
                     })
                 })

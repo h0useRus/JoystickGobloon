@@ -1,7 +1,9 @@
 //! The lane editor ("When / What"), switched on in Settings > Appearance, laid out like the
 //! prototype of issue #164: a When bar of moments (press, release, while held, short, long,
 //! single, double) whose lanes hold the actions, each lane with its "Add to" menu; inputs that
-//! only fire (voice commands, events) get one lane. Cards are compact (kind tag, title,
+//! only fire (voice commands, events) get one lane. Axes (sliders) and hats have a When bar
+//! too: "While moving" (their value lane) and ranges or directions run as buttons, each drawn
+//! by the caller below with a button When bar of its own. Cards are compact (kind tag, title,
 //! summary), outputs pick their type with chips and their How to send with chips that say why
 //! a mode does not fit. Inherited inputs show their parent mode's lanes read-only with
 //! "Override"; own ones in a child mode offer "Use <parent>'s again". Edits are the same
@@ -22,11 +24,13 @@ use crate::style::{self, icon};
 /// Where the shown input's actions come from.
 pub enum Place<'a> {
     /// Its own actions in the shown mode; `parent` = the mode's parent, which "Use <parent>'s
-    /// again" (`unbind`) goes back to.
+    /// again" (`unbind`) goes back to. An axis or hat bound only for its ranges has no `root`
+    /// for its own value yet: `add` makes one with the first action.
     Own {
-        root: &'a str,
+        root: Option<&'a str>,
         parent: Option<&'a str>,
         unbind: Op,
+        add: Option<Op>,
     },
     /// Inherited from mode `from` (its `color`); `take` makes them the mode's own.
     Inherited {
@@ -43,9 +47,37 @@ pub enum Place<'a> {
 pub struct LanesState {
     /// Moments switched on while their lane is still empty: (input, lane).
     opened: HashSet<(String, Lane)>,
-    /// A moment whose lane has actions is being switched off: (root, input, lane, how many),
-    /// asked first.
-    confirm: Option<(String, String, Lane, usize)>,
+    /// A moment with actions is being switched off: asked first.
+    confirm: Option<Confirm>,
+}
+
+#[derive(Clone)]
+enum Confirm {
+    /// A lane with `count` actions: cleared.
+    Lane {
+        root: String,
+        input: String,
+        lane: Lane,
+        count: usize,
+    },
+    /// An axis' ranges (a hat's directions) with `count` actions: removed by `remove`.
+    Ranges {
+        name: String,
+        remove: Vec<Op>,
+        count: usize,
+    },
+}
+
+/// The ranges of an axis (directions of a hat) that run as buttons, for its When bar.
+pub struct Ranges {
+    /// How many there are, and how many actions they hold.
+    pub count: usize,
+    pub actions: usize,
+    /// Adds one (binding the input if needed); removes them all.
+    pub add: Op,
+    pub remove: Vec<Op>,
+    /// A hat's directions instead of an axis' ranges.
+    pub hat: bool,
 }
 
 /// What the lanes are drawn for.
@@ -58,6 +90,8 @@ pub struct Shown<'a> {
     pub color: Color32,
     /// Names of the virtual joysticks, for the cards' summaries.
     pub vjoy_names: &'a HashMap<u32, String>,
+    /// An axis' or hat's ranges run as buttons (drawn by the caller below the lanes).
+    pub ranges: Option<Ranges>,
 }
 
 impl LanesState {
@@ -72,7 +106,8 @@ impl LanesState {
     ) -> bool {
         let i18n = editor.i18n;
         let root = match &place {
-            Place::Own { root, .. } | Place::Inherited { root, .. } => Some(*root),
+            Place::Own { root, .. } => *root,
+            Place::Inherited { root, .. } => Some(*root),
             Place::Unbound { .. } => None,
         };
         let view = match root {
@@ -106,23 +141,30 @@ impl LanesState {
                 self.when_bar(ui, editor, root, &shown.input, lanes, timed, locked, color);
             }
             Shape::Once => note(ui, &i18n.tr("lane-once-note")),
-            Shape::Value => note(ui, &i18n.tr("lane-value-note")),
+            Shape::Value => self.value_bar(ui, editor, root, shown, lanes, locked, color),
         }
         let first_op = editor.ops.len();
         let open: Vec<&LaneItems> = lanes
             .iter()
             .filter(|l| {
-                shown.shape != Shape::Button
+                shown.shape == Shape::Once
                     || !l.items.is_empty()
                     || self.opened.contains(&(shown.input.clone(), l.lane))
             })
             .collect();
-        if open.is_empty() {
+        let ranges = shown.ranges.as_ref().map_or(0, |r| r.count);
+        if open.is_empty() && ranges == 0 {
             note(ui, &i18n.tr("lane-none"));
         }
         for items in open {
             let make: Box<dyn Fn(AddKind) -> Op> = match (&place, root) {
-                (Place::Unbound { bind }, _) => {
+                (Place::Unbound { bind }, _)
+                | (
+                    Place::Own {
+                        add: Some(bind), ..
+                    },
+                    None,
+                ) => {
                     let (bind, lane) = (bind.clone(), items.lane);
                     Box::new(move |action| Op::BindToLane {
                         bind: Box::new(bind.clone()),
@@ -208,8 +250,13 @@ impl LanesState {
                             (true, 0, _) => {
                                 self.opened.remove(&key);
                             }
-                            (true, n, Some(root)) => {
-                                self.confirm = Some((root.into(), input.into(), lane, n));
+                            (true, count, Some(root)) => {
+                                self.confirm = Some(Confirm::Lane {
+                                    root: root.into(),
+                                    input: input.into(),
+                                    lane,
+                                    count,
+                                });
                             }
                             (true, _, None) => {}
                         }
@@ -220,13 +267,106 @@ impl LanesState {
         ui.add_space(4.0);
     }
 
+    /// An axis' or hat's When bar: following it all the time (its value lane), and ranges
+    /// (directions) that run as buttons, each drawn below with a When bar of its own.
+    #[allow(clippy::too_many_arguments)]
+    fn value_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        editor: &mut Editor,
+        root: Option<&str>,
+        shown: &Shown,
+        lanes: &[LaneItems],
+        locked: bool,
+        color: Color32,
+    ) {
+        let i18n = editor.i18n;
+        let hat = shown.ranges.as_ref().is_some_and(|r| r.hat);
+        let tip = if hat {
+            "lane-when-tip-hat"
+        } else {
+            "lane-when-tip-axis"
+        };
+        section(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon::CLOCK).size(style::ICON_SIZE).weak());
+                ui.label(RichText::new(i18n.tr("lane-when")).strong());
+                ui.label(RichText::new(i18n.tr(tip)).small().weak());
+            });
+            ui.horizontal_wrapped(|ui| {
+                let count = lanes.first().map_or(0, |l| l.items.len());
+                let key = (shown.input.clone(), Lane::Value);
+                let on = count > 0 || self.opened.contains(&key);
+                let r = chip(ui, on, !locked, &i18n.tr("lane-value"), color);
+                let r = if locked {
+                    r.on_hover_text(i18n.tr("lane-locked"))
+                } else {
+                    r.on_hover_text(i18n.tr("lane-value-tip"))
+                };
+                if r.clicked() {
+                    match (on, count, root) {
+                        (false, ..) => {
+                            self.opened.insert(key);
+                        }
+                        (true, 0, _) => {
+                            self.opened.remove(&key);
+                        }
+                        (true, count, Some(root)) => {
+                            self.confirm = Some(Confirm::Lane {
+                                root: root.into(),
+                                input: shown.input.clone(),
+                                lane: Lane::Value,
+                                count,
+                            });
+                        }
+                        (true, _, None) => {}
+                    }
+                }
+                let Some(ranges) = &shown.ranges else {
+                    return;
+                };
+                let (name, tip) = if hat {
+                    ("lane-range-hat", "lane-range-hat-tip")
+                } else {
+                    ("lane-range", "lane-range-tip")
+                };
+                let on = ranges.count > 0;
+                let r = chip(ui, on, !locked, &i18n.tr(name), color);
+                let r = if locked {
+                    r.on_hover_text(i18n.tr("lane-locked"))
+                } else {
+                    r.on_hover_text(i18n.tr(tip))
+                };
+                if r.clicked() {
+                    if !on {
+                        editor.ops.push(ranges.add.clone());
+                    } else if ranges.actions == 0 {
+                        editor.ops.extend(ranges.remove.iter().cloned());
+                    } else {
+                        self.confirm = Some(Confirm::Ranges {
+                            name: i18n.tr(name),
+                            remove: ranges.remove.clone(),
+                            count: ranges.actions,
+                        });
+                    }
+                }
+            });
+        });
+        ui.add_space(4.0);
+    }
+
     /// Switching off a moment with actions removes them: asked first.
     fn confirm_dialog(&mut self, ctx: &egui::Context, editor: &mut Editor) {
-        let Some((root, input, lane, count)) = self.confirm.clone() else {
+        let Some(confirm) = self.confirm.clone() else {
             return;
         };
         let i18n = editor.i18n;
-        let name = i18n.tr(&format!("lane-{}", lane.name()));
+        let (name, count) = match &confirm {
+            Confirm::Lane { lane, count, .. } => {
+                (i18n.tr(&format!("lane-{}", lane.name())), *count)
+            }
+            Confirm::Ranges { name, count, .. } => (name.clone(), *count),
+        };
         let mut answer = None;
         let modal = style::modal(ctx, "lane-clear").show(ctx, |ui| {
             style::dialog_title(ui, Some((icon::TRASH, None)), &i18n.tr("lane-clear-title"));
@@ -247,8 +387,15 @@ impl LanesState {
         }
         match answer {
             Some(0) => {
-                self.opened.remove(&(input, lane));
-                editor.ops.push(Op::ClearLane { root, lane });
+                match confirm {
+                    Confirm::Lane {
+                        root, input, lane, ..
+                    } => {
+                        self.opened.remove(&(input, lane));
+                        editor.ops.push(Op::ClearLane { root, lane });
+                    }
+                    Confirm::Ranges { remove, .. } => editor.ops.extend(remove),
+                }
                 self.confirm = None;
             }
             Some(_) => self.confirm = None,
@@ -354,6 +501,40 @@ fn on_color(fill: Color32) -> Color32 {
 }
 
 /// A panel inside the editor: the When bar, a lane.
+/// The head of one range of an axis (direction set of a hat) run as a button: its limits or
+/// directions and its remove button; its lanes follow.
+pub fn range_header(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    cfg: &gob_core::ActionConfig,
+    input_type: &str,
+) {
+    let hat = InputType::parse(input_type) == InputType::Hat;
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(icon::RADIO_BUTTON)
+                .size(style::ICON_SIZE)
+                .weak(),
+        );
+        let name = if hat { "lane-range-hat" } else { "lane-range" };
+        ui.label(RichText::new(editor.i18n.tr(name)).strong());
+        editor.sequence_header(ui, cfg, input_type, false, true);
+    });
+}
+
+/// "Add a range" ("Add directions") below an axis' (hat's) ranges.
+pub fn add_range_clicked(ui: &mut egui::Ui, i18n: &gob_i18n::I18n, hat: bool) -> bool {
+    let key = if hat {
+        "lane-add-range-hat"
+    } else {
+        "lane-add-range"
+    };
+    ui.add_space(4.0);
+    ui.button(format!("{}  {}", icon::PLUS, i18n.tr(key)))
+        .clicked()
+}
+
 fn section<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new()
         .fill(ui.visuals().faint_bg_color)
@@ -860,12 +1041,20 @@ mod tests {
                         mode: "Combat",
                         color: egui::Color32::from_rgb(0x8c, 0xc8, 0x2c),
                         vjoy_names: &names,
+                        ranges: (s.shape == Shape::Value).then(|| super::Ranges {
+                            count: 0,
+                            actions: 0,
+                            add: bind_op(),
+                            remove: Vec::new(),
+                            hat: false,
+                        }),
                     };
                     let place = match s.kind {
                         Kind::Own => Place::Own {
-                            root: &s.root,
+                            root: Some(&s.root),
                             parent: Some("Default"),
                             unbind: bind_op(),
+                            add: None,
                         },
                         Kind::Inherited => Place::Inherited {
                             root: &s.root,
@@ -941,18 +1130,26 @@ mod tests {
     }
 
     #[test]
-    fn an_axis_has_one_value_lane_and_no_when_bar() {
+    fn an_axis_has_a_when_bar_with_moving_and_ranges() {
         let mut p = Profile::default();
         let root = p.bind(DEV, "axis", "1", "Default");
         p.add_child(&root, "actions", Action::new(&NewAction::ResponseCurve));
         let mut h = harness_shaped(p, root, Kind::Own, Shape::Value);
         assert_eq!(h.state().fits, Some(true));
-        assert!(
-            h.query_by_label("When").is_none(),
-            "an axis has no When bar"
+        h.get_by_label("When");
+        assert_eq!(
+            h.query_all_by_label("While moving").count(),
+            2,
+            "the moment and its lane"
         );
-        h.get_by_label_contains("no When bar");
-        h.get_by_label_contains("Add to Value").click();
+        h.get_by_label("In a range").click();
+        h.run_steps(2);
+        assert!(
+            matches!(h.state().ops.as_slice(), [Op::Bind { .. }]),
+            "switching ranges on adds the first one"
+        );
+        h.state_mut().ops.clear();
+        h.get_by_label_contains("Add to While moving").click();
         h.run_steps(2);
         h.get_by_label("SHAPE");
         h.get_by_label("SPLIT");
