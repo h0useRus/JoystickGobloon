@@ -15,6 +15,7 @@ pub mod edit;
 pub mod events;
 pub mod file;
 pub mod game;
+pub mod lanes;
 pub mod logical;
 pub mod modifier;
 pub mod osc;

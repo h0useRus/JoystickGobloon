@@ -546,3 +546,41 @@ fn gremlin_ex_profiles_are_refused() {
     ));
     assert!(gob_gremlin::from_str(SAMPLE).is_ok());
 }
+
+/// Every binding of the sample and the local profiles reads as lanes or as custom without
+/// panicking, and reading changes nothing.
+#[test]
+fn every_binding_classifies() {
+    use gob_core::lanes::{LaneView, Shape, classify};
+    let mut texts = vec![SAMPLE.to_string()];
+    if let Ok(entries) = std::fs::read_dir(LOCAL_DIR) {
+        texts.extend(
+            entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "xml"))
+                .map(|p| std::fs::read_to_string(p).unwrap()),
+        );
+    }
+    for text in texts {
+        let p = gob_gremlin::from_str(&text).unwrap();
+        let before = gob_gremlin::to_string(&p);
+        let counts = p.use_counts();
+        let (mut lanes, mut custom) = (0, 0);
+        for b in &p.inputs {
+            let shape = match b.input_type.as_str() {
+                "button" | "key" => Shape::Button,
+                "axis" | "hat" => Shape::Value,
+                _ => Shape::Once,
+            };
+            for c in &b.configs {
+                match classify(&p, &c.root_action, shape, &counts) {
+                    LaneView::Lanes { .. } => lanes += 1,
+                    LaneView::Custom => custom += 1,
+                }
+            }
+        }
+        assert!(lanes + custom > 0 || p.inputs.is_empty());
+        assert_eq!(gob_gremlin::to_string(&p), before);
+    }
+}
