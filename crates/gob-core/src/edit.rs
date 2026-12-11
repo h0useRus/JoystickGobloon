@@ -31,6 +31,8 @@ pub enum NewAction {
     },
     Tempo,
     DoubleTap,
+    /// Single, double and long lanes timed together, all empty.
+    PressPattern,
     /// Four directions plus center.
     HatButtons,
     AxisDelta,
@@ -95,6 +97,7 @@ pub fn child_groups(kind: &str) -> &'static [&'static str] {
         "root" => &["actions"],
         "tempo" => &["short-actions", "long-actions"],
         "double-tap" => &["single-actions", "double-actions"],
+        crate::PRESS_PATTERN => &["single-actions", "double-actions", "long-actions"],
         "smart-toggle" => &["actions"],
         "delay" => &["actions"],
         "split-axis" => &["lower-actions", "upper-actions"],
@@ -507,6 +510,17 @@ impl Action {
                     group("double-actions", Vec::new()),
                     prop("float", "threshold", "0.5"),
                     prop("string", "activate-on", "exclusive"),
+                ],
+                "disallowed",
+            ),
+            NewAction::PressPattern => Self::build(
+                crate::PRESS_PATTERN,
+                vec![
+                    group("single-actions", Vec::new()),
+                    group("double-actions", Vec::new()),
+                    group("long-actions", Vec::new()),
+                    prop("float", "long-threshold", "0.5"),
+                    prop("float", "double-window", "0.3"),
                 ],
                 "disallowed",
             ),
@@ -1382,8 +1396,20 @@ impl Profile {
         self.modes.push(Mode {
             name: name.into(),
             parent: parent.map(String::from),
+            color: None,
         });
         true
+    }
+
+    /// Sets a mode's colour (`None` = the app's accent); false if there is no such mode.
+    pub fn set_mode_color(&mut self, name: &str, color: Option<[u8; 3]>) -> bool {
+        match self.modes.iter_mut().find(|m| m.name == name) {
+            Some(m) => {
+                m.color = color;
+                true
+            }
+            None => false,
+        }
     }
 
     /// Renames a mode and every reference to it (bindings, parents, change-mode targets, startup mode).
