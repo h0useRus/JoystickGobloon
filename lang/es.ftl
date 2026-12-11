@@ -1324,3 +1324,5 @@ lane-move = Mover a otro carril
 lane-clear-title = ¿Quitar estas acciones?
 lane-clear-text = Desactivar { $lane } quita { $count } acción(es).
 lane-clear-ok = Quitar
+modes-color = Color del modo
+modes-color-reset = Volver al color de acento

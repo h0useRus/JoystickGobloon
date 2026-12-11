@@ -19,6 +19,11 @@ pub enum ModeOp {
         name: String,
         parent: Option<String>,
     },
+    /// `None` = the app's accent.
+    SetColor {
+        name: String,
+        color: Option<[u8; 3]>,
+    },
 }
 
 pub fn apply(p: &mut Profile, op: ModeOp) {
@@ -34,6 +39,9 @@ pub fn apply(p: &mut Profile, op: ModeOp) {
         }
         ModeOp::SetParent { name, parent } => {
             p.set_mode_parent(&name, parent.as_deref());
+        }
+        ModeOp::SetColor { name, color } => {
+            p.set_mode_color(&name, color);
         }
     }
 }
@@ -62,7 +70,8 @@ impl ModesWindow {
         let names: Vec<String> = profile.modes.iter().map(|m| m.name.clone()).collect();
         let style = ctx.global_style();
         let (h, gap) = (style.spacing.interact_size.y, style.spacing.item_spacing.x);
-        let min_width = MIN_FIELD_WIDTH * 2.0 + h + gap * 2.0;
+        // Name, parent, then the colour, its reset and the delete button.
+        let min_width = MIN_FIELD_WIDTH * 2.0 + h * 3.0 + gap * 4.0;
         let title = i18n.tr("modes-title");
         let window = egui::Window::new(&title)
             .collapsible(false)
@@ -75,7 +84,7 @@ impl ModesWindow {
             // Invisible grid: two equal columns (name, parent) share the window width,
             // the delete button keeps its size. Not egui's Grid: it limits text fields to
             // last frame's column width, so they would never grow.
-            let field_w = ((ui.available_width() - h - gap * 2.0) / 2.0).max(MIN_FIELD_WIDTH);
+            let field_w = ((ui.available_width() - h * 3.0 - gap * 4.0) / 2.0).max(MIN_FIELD_WIDTH);
             let (name_w, parent_w) = (field_w, field_w);
 
             // Captions are painted after the rows, where the first row's field and
@@ -123,6 +132,31 @@ impl ModesWindow {
                             }
                         });
                     columns.get_or_insert([name_x, combo_x]);
+                    // The mode's colour marks it on the Devices page; none = the accent.
+                    let mut rgb = mode.color.unwrap_or_else(|| {
+                        let a = style::accent(ui);
+                        [a.r(), a.g(), a.b()]
+                    });
+                    if style::color_button(ui, &mut rgb, &i18n.tr("modes-color")).changed() {
+                        ops.push(ModeOp::SetColor {
+                            name: mode.name.clone(),
+                            color: Some(rgb),
+                        });
+                    }
+                    let tip = i18n.tr("modes-color-reset");
+                    if style::icon_button(
+                        ui,
+                        mode.color.is_some(),
+                        icon::ARROW_COUNTER_CLOCKWISE,
+                        &tip,
+                    )
+                    .clicked()
+                    {
+                        ops.push(ModeOp::SetColor {
+                            name: mode.name.clone(),
+                            color: None,
+                        });
+                    }
                     let removable = profile.modes.len() > 1;
                     if style::icon_button(ui, removable, icon::TRASH, &i18n.tr("modes-remove"))
                         .clicked()

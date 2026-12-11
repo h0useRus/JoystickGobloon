@@ -533,11 +533,19 @@ impl DevicesView {
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if let (Some(p), Some(mode)) = (profile, self.mode.as_mut()) {
+                    // Modes with a colour of their own show in it.
+                    let text = |m: &gob_core::Mode| match m.color {
+                        Some([r, g, b]) => {
+                            RichText::new(&m.name).color(egui::Color32::from_rgb(r, g, b))
+                        }
+                        None => RichText::new(&m.name),
+                    };
+                    let shown = p.profile.modes.iter().find(|m| &m.name == mode);
                     egui::ComboBox::from_id_salt("mode")
-                        .selected_text(mode.as_str())
+                        .selected_text(shown.map_or_else(|| RichText::new(mode.as_str()), text))
                         .show_ui(ui, |ui| {
                             for m in &p.profile.modes {
-                                ui.selectable_value(mode, m.name.clone(), &m.name);
+                                ui.selectable_value(mode, m.name.clone(), text(m));
                             }
                         });
                     if style::icon_button(ui, true, icon::STACK, &i18n.tr("modes-edit")).clicked() {
@@ -1891,7 +1899,14 @@ impl DevicesView {
                     };
                     let in_lanes = match (self.lanes.as_deref_mut(), shape) {
                         (Some(lanes), Some(shape)) if configs.len() == 1 => {
-                            lanes.show(ui, &mut editor, &cfg.root_action, shape)
+                            let color = p
+                                .profile
+                                .modes
+                                .iter()
+                                .find(|m| m.name == b.mode)
+                                .and_then(|m| m.color)
+                                .map(|[r, g, b]| egui::Color32::from_rgb(r, g, b));
+                            lanes.show(ui, &mut editor, &cfg.root_action, shape, color)
                         }
                         _ => false,
                     };

@@ -1324,3 +1324,5 @@ lane-move = Déplacer vers un autre couloir
 lane-clear-title = Supprimer ces actions ?
 lane-clear-text = Désactiver { $lane } supprime { $count } action(s).
 lane-clear-ok = Supprimer
+modes-color = Couleur du mode
+modes-color-reset = Revenir à la couleur d'accent

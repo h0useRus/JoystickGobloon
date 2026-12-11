@@ -1324,3 +1324,5 @@ lane-move = Move to another lane
 lane-clear-title = Remove these actions?
 lane-clear-text = Switching off { $lane } removes its { $count } action(s).
 lane-clear-ok = Remove
+modes-color = Mode colour
+modes-color-reset = Back to the accent colour

@@ -1312,3 +1312,5 @@ lane-move = 다른 레인으로 이동
 lane-clear-title = 이 동작들을 삭제할까요?
 lane-clear-text = { $lane }을(를) 끄면 동작 { $count }개가 삭제됩니다.
 lane-clear-ok = 삭제
+modes-color = 모드 색
+modes-color-reset = 강조 색으로 되돌리기

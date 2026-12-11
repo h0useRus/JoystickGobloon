@@ -1312,3 +1312,5 @@ lane-move = 移到另一个通道
 lane-clear-title = 删除这些动作？
 lane-clear-text = 关闭{ $lane }会删除 { $count } 个动作。
 lane-clear-ok = 删除
+modes-color = 模式颜色
+modes-color-reset = 恢复为强调色

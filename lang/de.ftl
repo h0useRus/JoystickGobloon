@@ -1324,3 +1324,5 @@ lane-move = In eine andere Spur verschieben
 lane-clear-title = Diese Aktionen entfernen?
 lane-clear-text = Ausschalten von { $lane } entfernt { $count } Aktion(en).
 lane-clear-ok = Entfernen
+modes-color = Farbe des Modus
+modes-color-reset = Zurück zur Akzentfarbe

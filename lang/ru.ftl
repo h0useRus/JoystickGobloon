@@ -1332,3 +1332,5 @@ lane-move = Перенести на другую дорожку
 lane-clear-title = Удалить эти действия?
 lane-clear-text = Выключение «{ $lane }» удалит действий: { $count }.
 lane-clear-ok = Удалить
+modes-color = Цвет режима
+modes-color-reset = Вернуть цвет акцента

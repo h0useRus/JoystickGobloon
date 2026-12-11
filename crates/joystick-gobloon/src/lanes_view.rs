@@ -26,14 +26,16 @@ pub struct LanesState {
 }
 
 impl LanesState {
-    /// Draws `root`'s actions as lanes. False when they do not fit lanes: the caller draws the
-    /// classic list instead (a note says why).
+    /// Draws `root`'s actions as lanes, marked in the mode's `color` (none = the accent).
+    /// False when they do not fit lanes: the caller draws the classic list instead (a note says
+    /// why).
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         editor: &mut Editor,
         root: &str,
         shape: Shape,
+        color: Option<egui::Color32>,
     ) -> bool {
         let profile = editor.profile;
         let i18n = editor.i18n;
@@ -61,7 +63,7 @@ impl LanesState {
             ui.label(RichText::new(i18n.tr("lane-none")).weak());
         }
         for items in shown {
-            lane(ui, editor, root, items, shape == Shape::Button);
+            lane(ui, editor, root, items, shape == Shape::Button, color);
             ui.add_space(4.0);
         }
         // An action removed from a timed lane: the timer may turn back or go.
@@ -157,9 +159,16 @@ impl LanesState {
 }
 
 /// A lane: its header with the Add menu, then its actions' cards.
-fn lane(ui: &mut egui::Ui, editor: &mut Editor, root: &str, items: &LaneItems, movable: bool) {
+fn lane(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    root: &str,
+    items: &LaneItems,
+    movable: bool,
+    color: Option<egui::Color32>,
+) {
     let i18n = editor.i18n;
-    let accent = style::accent(ui);
+    let accent = color.unwrap_or_else(|| style::accent(ui));
     let name = i18n.tr(&format!("lane-{}", items.lane.name()));
     let frame = egui::Frame::new()
         .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.5)))
