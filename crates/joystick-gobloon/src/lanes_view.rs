@@ -106,7 +106,7 @@ impl LanesState {
                 self.when_bar(ui, editor, root, &shown.input, lanes, timed, locked, color);
             }
             Shape::Once => note(ui, &i18n.tr("lane-once-note")),
-            Shape::Value => {}
+            Shape::Value => note(ui, &i18n.tr("lane-value-note")),
         }
         let first_op = editor.ops.len();
         let open: Vec<&LaneItems> = lanes
@@ -687,6 +687,8 @@ fn tag(ui: &mut egui::Ui, i18n: &gob_i18n::I18n, action: &Action) {
             0 => ("lane-tag-output", (44, 58, 26), (185, 224, 112)),
             2 => ("lane-tag-group", (58, 42, 74), (208, 168, 240)),
             3 => ("lane-tag-timing", (58, 47, 26), (240, 192, 112)),
+            4 => ("lane-tag-shape", (58, 47, 26), (240, 192, 112)),
+            5 => ("lane-tag-split", (58, 42, 74), (208, 168, 240)),
             _ => ("lane-tag-program", (51, 54, 61), (214, 217, 222)),
         },
     };
@@ -765,6 +767,7 @@ mod tests {
         lanes: LanesState,
         ops: Vec<Op>,
         fits: Option<bool>,
+        shape: Shape,
     }
 
     fn vjoy(button: u32) -> Action {
@@ -788,6 +791,15 @@ mod tests {
     }
 
     fn harness(profile: Profile, root: String, kind: Kind) -> Harness<'static, State> {
+        harness_shaped(profile, root, kind, Shape::Button)
+    }
+
+    fn harness_shaped(
+        profile: Profile,
+        root: String,
+        kind: Kind,
+        shape: Shape,
+    ) -> Harness<'static, State> {
         let i18n = gob_i18n::I18n::new(crate::LANGUAGES, None);
         let state = State {
             profile,
@@ -796,6 +808,7 @@ mod tests {
             lanes: LanesState::default(),
             ops: Vec::new(),
             fits: None,
+            shape,
         };
         let leds = HashSet::new();
         let names = HashMap::new();
@@ -810,7 +823,11 @@ mod tests {
                         profile: &s.profile,
                         i18n: &i18n,
                         ops: &mut s.ops,
-                        behavior: InputType::Button,
+                        behavior: if s.shape == Shape::Value {
+                            InputType::Axis
+                        } else {
+                            InputType::Button
+                        },
                         vjoy: &[],
                         gamepads: &[],
                         max_gamepads: 0,
@@ -831,7 +848,7 @@ mod tests {
                     };
                     let shown = Shown {
                         input: "stick/1".into(),
-                        shape: Shape::Button,
+                        shape: s.shape,
                         mode: "Combat",
                         color: egui::Color32::from_rgb(0x8c, 0xc8, 0x2c),
                         vjoy_names: &names,
@@ -912,6 +929,29 @@ mod tests {
         assert!(
             h.query_by_label_contains("Add to While held").is_none(),
             "nothing to add to"
+        );
+    }
+
+    #[test]
+    fn an_axis_has_one_value_lane_and_no_when_bar() {
+        let mut p = Profile::default();
+        let root = p.bind(DEV, "axis", "1", "Default");
+        p.add_child(&root, "actions", Action::new(&NewAction::ResponseCurve));
+        let mut h = harness_shaped(p, root, Kind::Own, Shape::Value);
+        assert_eq!(h.state().fits, Some(true));
+        assert!(
+            h.query_by_label("When").is_none(),
+            "an axis has no When bar"
+        );
+        h.get_by_label_contains("no When bar");
+        h.get_by_label_contains("Add to Value").click();
+        h.run_steps(2);
+        h.get_by_label("SHAPE");
+        h.get_by_label("SPLIT");
+        h.get_by_label_contains("Split axis");
+        assert!(
+            h.state().ops.is_empty(),
+            "opening the menu asks for no edits"
         );
     }
 

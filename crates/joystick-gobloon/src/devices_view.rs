@@ -1586,9 +1586,12 @@ impl DevicesView {
         // Axes and hats can also run actions as a button.
         let as_button = matches!(behavior, InputType::Axis | InputType::Hat);
         // The lane editor takes buttons and inputs that only fire; axes and hats keep the list.
+        // The lane editor takes buttons, inputs that only fire and axes (sliders too); hats
+        // keep the list.
         let lane_shape = match key.0 {
             Kind::Voice | Kind::Event => Some(gob_core::lanes::Shape::Once),
             _ if behavior == InputType::Button => Some(gob_core::lanes::Shape::Button),
+            Kind::Axis => Some(gob_core::lanes::Shape::Value),
             _ => None,
         };
         let lane_input = format!("{device}/{input_type}/{}/{mode}", key.1);
@@ -1895,9 +1898,19 @@ impl DevicesView {
                         Kind::Key | Kind::Combo | Kind::Voice | Kind::Event => InputType::Button,
                         _ => cfg.behavior(),
                     };
+                    // An axis' own value lane, and a button lane per range used as a button.
+                    let shape = match (lane_shape, editor.behavior) {
+                        (Some(gob_core::lanes::Shape::Value), InputType::Button) => {
+                            Some(gob_core::lanes::Shape::Button)
+                        }
+                        (Some(gob_core::lanes::Shape::Value), InputType::Axis) => lane_shape,
+                        (Some(gob_core::lanes::Shape::Value), _) => None,
+                        (shape, _) => shape,
+                    };
                     let place = crate::lanes_view::Place::Own {
                         root: &cfg.root_action,
-                        parent: mode_parent(&p.profile, &b.mode),
+                        // "Use <parent>'s again" once, above the first sequence.
+                        parent: mode_parent(&p.profile, &b.mode).filter(|_| n == 0),
                         unbind: Op::Unbind {
                             device: b.device_id.clone(),
                             input_type: b.input_type.clone(),
@@ -1906,14 +1919,14 @@ impl DevicesView {
                             layer: layer.clone(),
                         },
                     };
-                    let in_lanes = configs.len() == 1
-                        && match (self.lanes.as_deref_mut(), lane_shape) {
+                    let in_lanes = (configs.len() == 1 || as_button)
+                        && match (self.lanes.as_deref_mut(), shape) {
                             (Some(lanes), Some(shape)) => {
                                 let shown = lanes_shown(
                                     &p.profile,
                                     &mode,
                                     shape,
-                                    &lane_input,
+                                    &format!("{lane_input}/{n}"),
                                     &self.vjoy_names,
                                     ui,
                                 );

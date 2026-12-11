@@ -414,8 +414,8 @@ pub struct LaneCard {
     pub movable: bool,
 }
 
-/// Which column of the lane editor's add menu an action type goes in: output, program, group
-/// or timing.
+/// Which column of the lane editor's add menu an action type goes in: output, program, group,
+/// timing, and for axes shape and split.
 pub(crate) fn add_group(kind: &str) -> u8 {
     match kind {
         "map-to-vjoy"
@@ -425,6 +425,8 @@ pub(crate) fn add_group(kind: &str) -> u8 {
         | "map-to-mouse" => 0,
         "macro" | "chain" | "condition" | gob_core::BUTTON_AXIS => 2,
         "delay" | "smart-toggle" => 3,
+        "response-curve" | "dual-axis-deadzone" => 4,
+        "split-axis" | "merge-axis" | gob_core::AXIS_ZONES | "axis-delta" | "hat-buttons" => 5,
         _ => 1,
     }
 }
@@ -696,13 +698,23 @@ impl Editor<'_> {
                     (fits != Err(Why::UseLanes)).then_some((glyph, key, kind, fits, kind_str))
                 })
                 .collect();
-            ui.horizontal_top(|ui| {
-                for (group, title) in [
+            let columns: &[(u8, &str)] = if lane == gob_core::lanes::Lane::Value {
+                &[
+                    (0, "lane-group-output"),
+                    (4, "lane-group-shape"),
+                    (5, "lane-group-split"),
+                    (1, "lane-group-program"),
+                ]
+            } else {
+                &[
                     (0, "lane-group-output"),
                     (1, "lane-group-program"),
                     (2, "lane-group-group"),
                     (3, "lane-group-timing"),
-                ] {
+                ]
+            };
+            ui.horizontal_top(|ui| {
+                for &(group, title) in columns {
                     let entries: Vec<_> = offered
                         .iter()
                         .filter(|e| add_group(&e.4) == group)
@@ -735,6 +747,11 @@ impl Editor<'_> {
                     });
                 }
             });
+            // Merging with another axis picks that axis first.
+            if self.behavior == InputType::Axis {
+                ui.separator();
+                self.merge_menu(ui, &make);
+            }
             if let Some(clip) = clip(ui.ctx()).filter(|c| c.behavior == self.behavior) {
                 ui.separator();
                 let tip = i18n.trf("edit-paste", &[("actions", clip.names.clone().into())]);
