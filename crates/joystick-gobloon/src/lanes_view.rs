@@ -219,3 +219,122 @@ fn lane(
         editor.lane = None;
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use eframe::egui;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+    use gob_core::lanes::{Lane, Shape};
+    use gob_core::{Action, InputType, NewAction, Profile};
+
+    use super::LanesState;
+    use crate::action_editor::{Editor, Op};
+
+    const DEV: &str = "11111111-0000-0000-0000-000000000001";
+
+    struct State {
+        profile: Profile,
+        root: String,
+        lanes: LanesState,
+        ops: Vec<Op>,
+        fits: Option<bool>,
+    }
+
+    fn vjoy(button: u32) -> Action {
+        Action::new(&NewAction::MapToVjoy {
+            input_type: InputType::Button,
+            device: 1,
+            input_id: button,
+        })
+    }
+
+    fn harness(profile: Profile, root: String) -> Harness<'static, State> {
+        let i18n = gob_i18n::I18n::new(crate::LANGUAGES, None);
+        let state = State {
+            profile,
+            root,
+            lanes: LanesState::default(),
+            ops: Vec::new(),
+            fits: None,
+        };
+        let leds = HashSet::new();
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(900.0, 700.0))
+            // The classic vJoy card's device and output lists have no names of their own.
+            .with_accessibility_check(false)
+            .with_context_setup(|ctx| crate::style::install_fonts(ctx, false))
+            .build_ui_state(
+                move |ui, s: &mut State| {
+                    let mut editor = Editor {
+                        profile: &s.profile,
+                        i18n: &i18n,
+                        ops: &mut s.ops,
+                        behavior: InputType::Button,
+                        vjoy: &[],
+                        gamepads: &[],
+                        max_gamepads: 0,
+                        inputs: &[],
+                        input: Some((DEV, 1)),
+                        place: None,
+                        roots: vec![s.root.as_str()],
+                        leds: &leds,
+                        experimental: false,
+                        voice_on: false,
+                        osc_on: false,
+                        monotonic_curves: true,
+                        curve_right_click_invert: false,
+                        curve_presets: &[],
+                        voice_links: Default::default(),
+                        use_counts: Default::default(),
+                        lane: None,
+                    };
+                    let root = s.root.clone();
+                    s.fits = Some(s.lanes.show(ui, &mut editor, &root, Shape::Button, None));
+                },
+                state,
+            );
+        h.run_steps(3);
+        h
+    }
+
+    #[test]
+    fn lanes_with_actions_show_and_drawing_changes_nothing() {
+        let mut p = Profile::default();
+        let root = p.bind(DEV, "button", "1", "Default");
+        p.add_to_lane(&root, Lane::Held, vjoy(1));
+        p.add_to_lane(&root, Lane::Long, vjoy(2));
+        let h = harness(p, root);
+        assert_eq!(h.state().fits, Some(true));
+        h.get_by_label("While held");
+        h.get_by_label("Long press");
+        assert!(
+            h.query_by_label("Release").is_none(),
+            "empty lanes stay hidden"
+        );
+        assert!(h.state().ops.is_empty(), "drawing asks for no edits");
+    }
+
+    #[test]
+    fn an_opened_moment_shows_its_empty_lane() {
+        let mut p = Profile::default();
+        let root = p.bind(DEV, "button", "1", "Default");
+        let mut h = harness(p, root.clone());
+        h.get_by_label("Switch on a moment above to add actions");
+        h.state_mut().lanes.opened.insert((root, Lane::Release));
+        h.run_steps(2);
+        h.get_by_label("Release");
+    }
+
+    #[test]
+    fn trees_that_do_not_fit_fall_back_to_the_list() {
+        let mut p = Profile::default();
+        let root = p.bind(DEV, "button", "1", "Default");
+        p.add_child(&root, "actions", Action::new(&NewAction::Tempo));
+        p.add_child(&root, "actions", Action::new(&NewAction::Tempo));
+        let h = harness(p, root);
+        assert_eq!(h.state().fits, Some(false));
+    }
+}
