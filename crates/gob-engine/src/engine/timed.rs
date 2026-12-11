@@ -412,6 +412,16 @@ impl Engine {
                     self.stop_motion(single, depth + 1);
                     self.stop_motion(double, depth + 1);
                 }
+                Node::PressPattern {
+                    ref single,
+                    ref double,
+                    ref long,
+                    ..
+                } => {
+                    self.stop_motion(single, depth + 1);
+                    self.stop_motion(double, depth + 1);
+                    self.stop_motion(long, depth + 1);
+                }
                 Node::AxisDelta {
                     ref positive,
                     ref negative,
@@ -928,6 +938,156 @@ impl Engine {
                 ..state.src
             };
             self.pulse(children, Value::Button(true), src, now, out);
+        }
+    }
+
+    /// A press-pattern's input went down or up. Held past the long threshold runs the long
+    /// lane until released; released before it waits the double window for a second press,
+    /// which runs the double lane until released; no second press = one single pulse. An
+    /// empty long or double lane is not waited for.
+    pub(super) fn pattern_event(
+        &mut self,
+        node: NodeId,
+        src: &Source,
+        value: Value,
+        now: Instant,
+        out: &mut dyn Output,
+    ) {
+        let Value::Button(pressed) = value else {
+            return;
+        };
+        let shared = Arc::clone(&self.nodes[node]);
+        let Node::PressPattern {
+            ref single,
+            ref double,
+            ref long,
+            long_threshold,
+            double_window,
+        } = *shared
+        else {
+            return;
+        };
+        let phase = self.patterns.entry(node).or_default().phase;
+        if pressed {
+            self.register(
+                &src.key,
+                ReleaseEntry {
+                    mode: src.mode.clone(),
+                    any_mode: true,
+                    on_press: false,
+                    action: ReleaseAction::PatternRelease(node),
+                },
+            );
+        }
+        use PatternPhase::*;
+        match (phase, pressed) {
+            (Idle | Down | Long | Second, true) => {
+                // A press while one is held (a release went missing): end what is held first.
+                self.pattern_reset(node, src, now, out);
+                let timer = (!long.is_empty())
+                    .then(|| self.add_timer(now + long_threshold, TimerKind::PatternTimeout(node)));
+                let state = self.patterns.entry(node).or_default();
+                state.phase = Down;
+                state.timer = timer;
+                state.press = Some(src.clone());
+            }
+            (Gap, true) => {
+                self.cancel_pattern_timer(node);
+                self.patterns.entry(node).or_default().phase = Second;
+                self.run_all(double, src, value, now, out);
+            }
+            (Down, false) => {
+                self.cancel_pattern_timer(node);
+                if double.is_empty() {
+                    self.patterns.entry(node).or_default().phase = Idle;
+                    self.pattern_single(node, single, now, out);
+                } else {
+                    let timer =
+                        self.add_timer(now + double_window, TimerKind::PatternTimeout(node));
+                    let state = self.patterns.entry(node).or_default();
+                    state.phase = Gap;
+                    state.timer = Some(timer);
+                }
+            }
+            (Long, false) => {
+                self.patterns.entry(node).or_default().phase = Idle;
+                self.run_all(long, src, value, now, out);
+            }
+            (Second, false) => {
+                self.patterns.entry(node).or_default().phase = Idle;
+                self.run_all(double, src, value, now, out);
+            }
+            (Idle | Gap, false) => {}
+        }
+    }
+
+    pub(super) fn pattern_timeout(&mut self, node: NodeId, now: Instant, out: &mut dyn Output) {
+        let shared = Arc::clone(&self.nodes[node]);
+        let Node::PressPattern {
+            ref single,
+            ref long,
+            ..
+        } = *shared
+        else {
+            return;
+        };
+        let state = self.patterns.entry(node).or_default();
+        state.timer = None;
+        match state.phase {
+            PatternPhase::Down => {
+                state.phase = PatternPhase::Long;
+                if let Some(src) = state.press.clone() {
+                    self.run_all(long, &src, Value::Button(true), now, out);
+                }
+            }
+            PatternPhase::Gap => {
+                state.phase = PatternPhase::Idle;
+                self.pattern_single(node, single, now, out);
+            }
+            _ => {}
+        }
+    }
+
+    /// One pulse of the single lane, as from the first press.
+    fn pattern_single(
+        &mut self,
+        node: NodeId,
+        single: &[NodeId],
+        now: Instant,
+        out: &mut dyn Output,
+    ) {
+        if single.is_empty() {
+            return;
+        }
+        if let Some(src) = self.patterns.get(&node).and_then(|s| s.press.clone()) {
+            self.pulse(single, Value::Button(true), src, now, out);
+        }
+    }
+
+    /// Releases the lane a pattern holds and makes it idle.
+    fn pattern_reset(&mut self, node: NodeId, src: &Source, now: Instant, out: &mut dyn Output) {
+        self.cancel_pattern_timer(node);
+        let state = self.patterns.entry(node).or_default();
+        let phase = std::mem::take(&mut state.phase);
+        let shared = Arc::clone(&self.nodes[node]);
+        let Node::PressPattern {
+            ref double,
+            ref long,
+            ..
+        } = *shared
+        else {
+            return;
+        };
+        match phase {
+            PatternPhase::Long => self.run_all(long, src, Value::Button(false), now, out),
+            PatternPhase::Second => self.run_all(double, src, Value::Button(false), now, out),
+            _ => {}
+        }
+    }
+
+    fn cancel_pattern_timer(&mut self, node: NodeId) {
+        if let Some(id) = self.patterns.get_mut(&node).and_then(|s| s.timer.take()) {
+            self.timers.retain(|t| t.id != id);
         }
     }
 
