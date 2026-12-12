@@ -15,7 +15,7 @@
 use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, Color32, RichText, Sense};
-use gob_core::lanes::{Lane, LaneItems, LaneView, Shape, Timed, classify};
+use gob_core::lanes::{Lane, LaneItems, LaneView, Shape, Timed, can_fit, classify};
 use gob_core::{Action, ActionKind, InputType, NewAction};
 
 use crate::action_editor::{AddKind, Editor, LaneCard, Op, kind_name};
@@ -119,8 +119,33 @@ impl LanesState {
             None => empty_view(shown.shape),
         };
         let LaneView::Lanes { timed, lanes, .. } = &view else {
-            ui.label(RichText::new(format!("{}  {}", icon::INFO, i18n.tr("lane-custom"))).weak())
-                .on_hover_text(i18n.tr("lane-custom-tip"));
+            // Some lists turn into lanes without changing what they do: offered.
+            let fit = match (&place, root) {
+                (Place::Own { .. }, Some(root)) if can_fit(editor.profile, root) => Some(root),
+                _ => None,
+            };
+            match fit {
+                Some(root) => section(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(icon::INFO).size(style::ICON_SIZE).weak());
+                        ui.label(i18n.tr("lane-fit-text"));
+                        let text = format!("{}  {}", icon::ROWS, i18n.tr("lane-fit"));
+                        if ui
+                            .button(text)
+                            .on_hover_text(i18n.tr("lane-fit-tip"))
+                            .clicked()
+                        {
+                            editor.ops.push(Op::FitLanes(root.to_string()));
+                        }
+                    });
+                }),
+                None => {
+                    ui.label(
+                        RichText::new(format!("{}  {}", icon::INFO, i18n.tr("lane-custom"))).weak(),
+                    )
+                    .on_hover_text(i18n.tr("lane-custom-tip"));
+                }
+            }
             return false;
         };
         let (locked, color) = match &place {
@@ -780,7 +805,11 @@ fn card(
             ui.set_width(ui.available_width());
             // Folded cards show only their head; kept per action across restarts.
             let fold_id = egui::Id::unique(("lane-card-folded", id));
-            let mut folded = ui.data_mut(|d| *d.get_persisted_mut_or(fold_id, false));
+            let all = folds(ui.ctx());
+            let mut folded = ui
+                .data_mut(|d| d.get_persisted::<(u32, bool)>(fold_id))
+                .filter(|(epoch, _)| *epoch == all.0)
+                .map_or(all.1, |(_, f)| f);
             let summary = crate::devices_view::chip_text(i18n, action, shown.vjoy_names);
             let detail = summary.split_once(": ").map(|(_, d)| d.to_string());
             let title = action
@@ -807,7 +836,7 @@ fn card(
                         };
                         if style::icon_button(ui, true, glyph, &i18n.tr(tip)).clicked() {
                             folded = !folded;
-                            ui.data_mut(|d| d.insert_persisted(fold_id, folded));
+                            ui.data_mut(|d| d.insert_persisted(fold_id, (all.0, folded)));
                         }
                         tag(ui, i18n, action);
                         let title = egui::Label::new(RichText::new(title).strong()).truncate();
@@ -860,6 +889,27 @@ fn card(
             }
             editor.card_body(ui, action, 0);
         });
+}
+
+/// Where "Fold all" / "Unfold all" keep their last choice: (epoch, folded). A card's own
+/// choice counts only when made in the current epoch.
+fn folds(ctx: &egui::Context) -> (u32, bool) {
+    ctx.data_mut(|d| *d.get_persisted_mut_or(egui::Id::unique("lane-cards-folded"), (0, false)))
+}
+
+/// "Fold all" and "Unfold all": every card of the lane editor, also of other inputs.
+pub fn fold_all_buttons(ui: &mut egui::Ui, i18n: &gob_i18n::I18n) {
+    let (epoch, _) = folds(ui.ctx());
+    for (glyph, key, fold) in [
+        (icon::ARROWS_OUT_LINE_VERTICAL, "lane-unfold-all", false),
+        (icon::ARROWS_IN_LINE_VERTICAL, "lane-fold-all", true),
+    ] {
+        if style::icon_button(ui, true, glyph, &i18n.tr(key)).clicked() {
+            ui.data_mut(|d| {
+                d.insert_persisted(egui::Id::unique("lane-cards-folded"), (epoch + 1, fold))
+            });
+        }
+    }
 }
 
 /// Move up and down within the lane, to another lane, and remove.
@@ -1111,6 +1161,7 @@ mod tests {
                         },
                         Kind::Unbound => Place::Unbound { bind: bind_op() },
                     };
+                    ui.horizontal(|ui| super::fold_all_buttons(ui, &i18n));
                     for n in 1..s.draws {
                         ui.push_id(n, |ui| {
                             s.lanes.show(ui, &mut editor, &shown, place.clone());
@@ -1306,6 +1357,50 @@ mod tests {
         assert!(
             (middle - tag.center().y).abs() <= 2.0,
             "lines {title:?} {below:?} not centred on the tag {tag:?}"
+        );
+    }
+
+    #[test]
+    fn fold_all_and_unfold_all_reach_every_card() {
+        let mut p = Profile::default();
+        let root = p.bind(DEV, "axis", "1", "Default");
+        p.add_child(&root, "actions", Action::new(&NewAction::ResponseCurve));
+        let mut h = harness_shaped(p, root, Kind::Own, Shape::Value);
+        h.get_by_label("Symmetric");
+        h.get_by_label(crate::style::icon::ARROWS_IN_LINE_VERTICAL)
+            .click();
+        h.run_steps(2);
+        assert!(h.query_by_label("Symmetric").is_none(), "all folded");
+        h.get_by_label(crate::style::icon::CARET_RIGHT).click();
+        h.run_steps(2);
+        h.get_by_label("Symmetric");
+        h.get_by_label(crate::style::icon::ARROWS_IN_LINE_VERTICAL)
+            .click();
+        h.run_steps(2);
+        assert!(h.query_by_label("Symmetric").is_none(), "folded again");
+        h.get_by_label(crate::style::icon::ARROWS_OUT_LINE_VERTICAL)
+            .click();
+        h.run_steps(2);
+        h.get_by_label("Symmetric");
+    }
+
+    #[test]
+    fn a_tempo_on_press_is_offered_to_fit() {
+        let (mut p, root) = button_with(&[]);
+        let tempo = p
+            .add_child(&root, "actions", Action::new(&NewAction::Tempo))
+            .unwrap();
+        p.action_mut(&tempo)
+            .unwrap()
+            .set("activate-on", "string", "press");
+        p.add_child(&tempo, "short-actions", vjoy(1));
+        let mut h = harness(p, root.clone(), Kind::Own);
+        assert_eq!(h.state().fits, Some(false));
+        h.get_by_label_contains("Fit to lanes").click();
+        h.run_steps(2);
+        assert!(
+            matches!(h.state().ops.as_slice(), [Op::FitLanes(r)] if *r == root),
+            "asks to fit"
         );
     }
 
