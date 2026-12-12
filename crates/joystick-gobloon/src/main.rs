@@ -16,6 +16,7 @@ mod game_view;
 mod hidhide_view;
 mod keep_alive;
 mod key_capture;
+mod lanes_view;
 mod leds;
 mod logfile;
 mod macro_editor;

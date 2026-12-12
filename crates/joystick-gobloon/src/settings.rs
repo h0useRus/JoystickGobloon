@@ -160,6 +160,9 @@ pub struct Settings {
     pub nav_labels: bool,
     /// The top toolbar's buttons show a one-word name under their icons.
     pub toolbar_labels: bool,
+    /// The Devices page edits buttons' actions in lanes (When / What) instead of the classic
+    /// list. Off by default.
+    pub lane_editor: bool,
     /// Experimental features (joystick LEDs): hidden and not run while off. Not in the UI:
     /// `experimental = true` in settings.gob turns them on.
     pub experimental: bool,
@@ -460,6 +463,7 @@ impl Default for Settings {
             window_maximized: false,
             nav_labels: false,
             toolbar_labels: false,
+            lane_editor: false,
             calibration: BTreeMap::new(),
             debounce: BTreeMap::new(),
             leds: BTreeMap::new(),

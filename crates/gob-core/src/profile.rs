@@ -311,6 +311,9 @@ pub(crate) fn hat_direction(name: &str) -> Option<Option<u16>> {
 pub struct Mode {
     pub name: String,
     pub parent: Option<String>,
+    /// Colour marking the mode in the editor; `None` = the app's accent (Joystick Gobloon only,
+    /// `color="#RRGGBB"`).
+    pub color: Option<[u8; 3]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -439,6 +442,7 @@ impl Default for Profile {
             modes: vec![Mode {
                 name: "Default".into(),
                 parent: None,
+                color: None,
             }],
             modifiers: Vec::new(),
             scripts: Element::new("scripts"),
@@ -503,6 +507,7 @@ impl Profile {
     /// the `<virtual-devices>` section.
     pub fn needs_own_format(&self) -> bool {
         !self.modifiers.is_empty()
+            || self.modes.iter().any(|m| m.color.is_some())
             || self.has_lua_scripts()
             || !self.virtual_devices.gamepads.is_empty()
             || !self.voice_commands.is_empty()
@@ -528,6 +533,7 @@ impl Profile {
                     || a.kind == "voice-input"
                     || a.kind == crate::SEND_OSC
                     || a.kind == "delay"
+                    || a.kind == crate::PRESS_PATTERN
                     || (a.kind == "merge-axis"
                         && a.str("operation").and_then(crate::MergeOp::parse).is_some_and(|o| {
                             matches!(

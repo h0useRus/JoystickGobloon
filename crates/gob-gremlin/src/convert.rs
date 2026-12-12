@@ -81,6 +81,7 @@ pub fn profile_from_element(root: &Element) -> Result<Profile, Error> {
                     .map(|m| Mode {
                         name: m.text(),
                         parent: m.attr("parent").map(String::from),
+                        color: m.attr("color").and_then(gob_core::parse_color),
                     })
                     .collect();
                 Section::Modes
@@ -178,11 +179,14 @@ pub fn profile_to_element(p: &Profile) -> Element {
             Section::Modes => container(
                 "modes",
                 p.modes.iter().map(|m| {
-                    let el = Element::with_text("mode", &m.name);
-                    match &m.parent {
-                        Some(parent) => el.with_attr("parent", parent),
-                        None => el,
+                    let mut el = Element::with_text("mode", &m.name);
+                    if let Some(parent) = &m.parent {
+                        el = el.with_attr("parent", parent);
                     }
+                    if let Some(color) = m.color {
+                        el = el.with_attr("color", gob_core::format_color(color));
+                    }
+                    el
                 }),
             ),
             Section::Modifiers => container(

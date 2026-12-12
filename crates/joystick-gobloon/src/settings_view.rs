@@ -678,6 +678,16 @@ fn appearance(ui: &mut egui::Ui, i18n: &I18n, settings: &mut Settings) -> Option
     if labels.changed() {
         settings.save();
     }
+    ui.add_space(12.0);
+    let lanes = ui
+        .add(style::switch(
+            &mut settings.lane_editor,
+            i18n.tr("settings-lane-editor"),
+        ))
+        .on_hover_text(i18n.tr("settings-lane-editor-tip"));
+    if lanes.changed() {
+        settings.save();
+    }
     change
 }
 

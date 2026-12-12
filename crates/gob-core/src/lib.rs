@@ -15,6 +15,7 @@ pub mod edit;
 pub mod events;
 pub mod file;
 pub mod game;
+pub mod lanes;
 pub mod logical;
 pub mod modifier;
 pub mod osc;
@@ -28,8 +29,8 @@ pub mod zones;
 
 pub use action::{
     Action, ActionKind, ActivationMode, ButtonSend, InputType, Item, Key, LedBlend, LedMode,
-    MacroRepeat, MacroStep, MergeOp, MouseAction, MouseButton, Property, SUPPORTED_KINDS, SendMode,
-    format_color, parse_color,
+    MacroRepeat, MacroStep, MergeOp, MouseAction, MouseButton, PRESS_PATTERN, Property,
+    SUPPORTED_KINDS, SendMode, format_color, parse_color,
 };
 pub use automap::Layout as InputLayout;
 pub use button_axis::{AxisMotion, AxisOutput, BUTTON_AXIS, ButtonAxis, DecreaseInput};

@@ -14,6 +14,7 @@ use gob_input::{DeviceState, InputEvent};
 use crate::action_editor::{Editor, Op};
 use crate::profile_view::{LoadedProfile, action_tree};
 use crate::style::{self, icon};
+use gob_core::lanes::Shape;
 
 const LIVE_WIDTH: f32 = 110.0;
 /// Axis change (of -1..1) that counts as using the axis, like pressing a button.
@@ -21,11 +22,12 @@ const AXIS_MOVE: f32 = 0.25;
 /// Width of the input name in the list.
 const NAME_WIDTH: f32 = 104.0;
 
+/// The order inputs are listed in: axes, hats, then buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Kind {
     Axis,
-    Button,
     Hat,
+    Button,
     /// Keyboard key; the id is Gremlin's `extended << 8 | scan code`.
     Key,
     /// Key combination; the id is the combination's.
@@ -125,6 +127,10 @@ pub struct DevicesView {
     pub status: Option<String>,
     /// The OSC tab.
     pub osc: crate::osc_view::OscTab,
+    /// The lane editor is chosen (Settings), filled by the app.
+    pub lane_editor: bool,
+    /// The lane editor's state: made when it is switched on, dropped when off.
+    lanes: Option<Box<crate::lanes_view::LanesState>>,
 }
 
 struct Tab<'a> {
@@ -318,6 +324,9 @@ impl DevicesView {
         ops: &mut Vec<Op>,
         vjoy: &[gob_virtual::DeviceInfo],
     ) {
+        if self.lane_editor != self.lanes.is_some() {
+            self.lanes = self.lane_editor.then(Box::default);
+        }
         self.show_page(ui, i18n, profile, devices, ops, vjoy);
         // An action card made a voice command or asked for its own: open it on the Voice tab.
         let mut open = None;
@@ -526,11 +535,19 @@ impl DevicesView {
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if let (Some(p), Some(mode)) = (profile, self.mode.as_mut()) {
+                    // Modes with a colour of their own show in it.
+                    let text = |m: &gob_core::Mode| match m.color {
+                        Some([r, g, b]) => {
+                            RichText::new(&m.name).color(egui::Color32::from_rgb(r, g, b))
+                        }
+                        None => RichText::new(&m.name),
+                    };
+                    let shown = p.profile.modes.iter().find(|m| &m.name == mode);
                     egui::ComboBox::from_id_salt("mode")
-                        .selected_text(mode.as_str())
+                        .selected_text(shown.map_or_else(|| RichText::new(mode.as_str()), text))
                         .show_ui(ui, |ui| {
                             for m in &p.profile.modes {
-                                ui.selectable_value(mode, m.name.clone(), &m.name);
+                                ui.selectable_value(mode, m.name.clone(), text(m));
                             }
                         });
                     if style::icon_button(ui, true, icon::STACK, &i18n.tr("modes-edit")).clicked() {
@@ -1570,6 +1587,16 @@ impl DevicesView {
         };
         // Axes and hats can also run actions as a button.
         let as_button = matches!(behavior, InputType::Axis | InputType::Hat);
+        // The lane editor's shape of the input: buttons, inputs that only fire, and axes
+        // (sliders too) and hats with their ranges run as buttons.
+        let lane_shape = match key.0 {
+            Kind::Voice | Kind::Event => Some(Shape::Once),
+            _ if behavior == InputType::Button => Some(Shape::Button),
+            Kind::Axis | Kind::Hat => Some(Shape::Value),
+            _ => None,
+        };
+        let hat = behavior == InputType::Hat;
+        let lane_input = format!("{device}/{input_type}/{}/{mode}", key.1);
         let button_sequence = |layer: &Layer| {
             VirtualButton::default_for(behavior).map(|button| Op::AddButtonSequence {
                 device: device.clone(),
@@ -1578,7 +1605,37 @@ impl DevicesView {
                 input_id: key.1.to_string(),
                 mode: mode.clone(),
                 layer: layer.clone(),
-                button,
+                button: Some(button),
+            })
+        };
+        // The sequence of an axis or hat that follows it, for one bound only for its ranges.
+        let value_sequence = |layer: &Layer| Op::AddButtonSequence {
+            device: device.clone(),
+            name: tab.name.to_string(),
+            input_type: input_type.into(),
+            input_id: key.1.to_string(),
+            mode: mode.clone(),
+            layer: layer.clone(),
+            button: None,
+        };
+        // An axis' or hat's ranges run as buttons, for its When bar.
+        let ranges = |configs: &[ActionConfig], layer: &Layer| {
+            let ranges: Vec<&ActionConfig> = configs
+                .iter()
+                .filter(|c| c.behavior() == InputType::Button)
+                .collect();
+            Some(crate::lanes_view::Ranges {
+                count: ranges.len(),
+                actions: ranges
+                    .iter()
+                    .filter_map(|c| p_action_count(profile, &c.root_action))
+                    .sum(),
+                add: button_sequence(layer)?,
+                remove: ranges
+                    .iter()
+                    .map(|c| Op::RemoveSequence(c.root_action.clone()))
+                    .collect(),
+                hat,
             })
         };
 
@@ -1857,27 +1914,125 @@ impl DevicesView {
                     curve_presets: &self.curve_presets,
                     voice_links: Default::default(),
                     use_counts: Default::default(),
+                    lane: None,
                 };
                 let first_op = editor.ops.len();
-                for (n, cfg) in configs.iter().enumerate() {
-                    if n > 0 {
+                let unbind = Op::Unbind {
+                    device: b.device_id.clone(),
+                    input_type: b.input_type.clone(),
+                    input_id: b.input_id.clone(),
+                    mode: b.mode.clone(),
+                    layer: layer.clone(),
+                };
+                let values: Vec<&ActionConfig> = configs
+                    .iter()
+                    .filter(|c| c.behavior() != InputType::Button)
+                    .collect();
+                if lane_shape == Some(Shape::Value)
+                    && values.len() <= 1
+                    && let Some(lanes) = self.lanes.as_deref_mut()
+                {
+                    // An axis or hat: a When bar with its value lane and its ranges, each range
+                    // with a When bar of its own.
+                    let value = values.first().map(|c| c.root_action.as_str());
+                    let mut shown = lanes_shown(
+                        &p.profile,
+                        &mode,
+                        Shape::Value,
+                        &lane_input,
+                        &self.vjoy_names,
+                        ui,
+                    );
+                    shown.ranges = ranges(&configs, &layer);
+                    let place = crate::lanes_view::Place::Own {
+                        root: value,
+                        parent: mode_parent(&p.profile, &b.mode),
+                        unbind: unbind.clone(),
+                        add: Some(value_sequence(&layer)),
+                    };
+                    editor.behavior = behavior;
+                    if !lanes.show(ui, &mut editor, &shown, place)
+                        && let Some(value) = value
+                    {
+                        editor.container(ui, value, "actions", 0);
+                    }
+                    let mut count = 0;
+                    for (n, cfg) in configs.iter().enumerate() {
+                        if cfg.behavior() != InputType::Button {
+                            continue;
+                        }
+                        count += 1;
                         ui.separator();
+                        crate::lanes_view::range_header(ui, &mut editor, cfg, &b.input_type);
+                        editor.behavior = InputType::Button;
+                        let shown = lanes_shown(
+                            &p.profile,
+                            &mode,
+                            Shape::Button,
+                            &format!("{lane_input}/{n}"),
+                            &self.vjoy_names,
+                            ui,
+                        );
+                        let place = crate::lanes_view::Place::Own {
+                            root: Some(&cfg.root_action),
+                            parent: None,
+                            unbind: unbind.clone(),
+                            add: None,
+                        };
+                        if !lanes.show(ui, &mut editor, &shown, place) {
+                            editor.container(ui, &cfg.root_action, "actions", 0);
+                        }
+                    }
+                    if count > 0 && crate::lanes_view::add_range_clicked(ui, i18n, hat) {
+                        editor.ops.extend(button_sequence(&layer));
+                    }
+                } else {
+                    for (n, cfg) in configs.iter().enumerate() {
+                        if n > 0 {
+                            ui.separator();
+                        }
+                        if as_button {
+                            editor.sequence_header(ui, cfg, &b.input_type, true, configs.len() > 1);
+                        }
+                        // Keys and voice commands act like buttons, also in profiles that
+                        // stored their own input type as the behavior.
+                        editor.behavior = match key.0 {
+                            Kind::Key | Kind::Combo | Kind::Voice | Kind::Event => {
+                                InputType::Button
+                            }
+                            _ => cfg.behavior(),
+                        };
+                        let place = crate::lanes_view::Place::Own {
+                            root: Some(&cfg.root_action),
+                            parent: mode_parent(&p.profile, &b.mode),
+                            unbind: unbind.clone(),
+                            add: None,
+                        };
+                        let shape = lane_shape.filter(|s| *s != Shape::Value);
+                        let in_lanes = configs.len() == 1
+                            && match (self.lanes.as_deref_mut(), shape) {
+                                (Some(lanes), Some(shape)) => {
+                                    let shown = lanes_shown(
+                                        &p.profile,
+                                        &mode,
+                                        shape,
+                                        &lane_input,
+                                        &self.vjoy_names,
+                                        ui,
+                                    );
+                                    lanes.show(ui, &mut editor, &shown, place)
+                                }
+                                _ => false,
+                            };
+                        if !in_lanes {
+                            editor.container(ui, &cfg.root_action, "actions", 0);
+                        }
                     }
                     if as_button {
-                        editor.sequence_header(ui, cfg, &b.input_type, configs.len() > 1);
-                    }
-                    // Keys and voice commands act like buttons, also in profiles that stored
-                    // their own input type as the behavior.
-                    editor.behavior = match key.0 {
-                        Kind::Key | Kind::Combo | Kind::Voice | Kind::Event => InputType::Button,
-                        _ => cfg.behavior(),
-                    };
-                    editor.container(ui, &cfg.root_action, "actions", 0);
-                }
-                if as_button {
-                    ui.add_space(4.0);
-                    if add_sequence_clicked(ui, i18n) {
-                        editor.ops.extend(button_sequence(&layer));
+                        ui.add_space(4.0);
+                        if add_sequence_clicked(ui, i18n) {
+                            editor.ops.extend(button_sequence(&layer));
+                        }
                     }
                 }
                 self.follow_moved_axis(&p.profile, &ops[first_op..], &b.device_id, key);
@@ -1891,13 +2046,67 @@ impl DevicesView {
                     ))
                     .weak(),
                 );
-                for cfg in &in_layer(b) {
-                    action_tree(ui, index, &cfg.root_action, 0);
-                }
-                ui.add_space(6.0);
-                let text = format!("{}  {}", icon::PENCIL_SIMPLE, i18n.tr("edit-override"));
-                if ui.button(text).clicked() {
-                    ops.push(bind(None, &layer));
+                let configs = in_layer(b);
+                // An axis or hat inherited with ranges keeps the list.
+                let in_lanes = configs.len() == 1
+                    && (lane_shape != Some(Shape::Value)
+                        || configs[0].behavior() != InputType::Button)
+                    && match (self.lanes.as_deref_mut(), lane_shape) {
+                        (Some(lanes), Some(shape)) => {
+                            let root = &configs[0].root_action;
+                            let mut shown = lanes_shown(
+                                &p.profile,
+                                &mode,
+                                shape,
+                                &lane_input,
+                                &self.vjoy_names,
+                                ui,
+                            );
+                            if shape == Shape::Value {
+                                shown.ranges = ranges(&configs, &layer);
+                            }
+                            let place = crate::lanes_view::Place::Inherited {
+                                root,
+                                from: &b.mode,
+                                color: mode_color(&p.profile, &b.mode, ui),
+                                take: bind(Some(take_over(&p.profile, root, behavior)), &layer),
+                            };
+                            let mut editor = Editor {
+                                profile: &p.profile,
+                                i18n,
+                                ops,
+                                behavior,
+                                vjoy,
+                                gamepads: &self.gamepads,
+                                max_gamepads: self.max_gamepads,
+                                inputs,
+                                input: Some((&device, key.1)),
+                                place: Some((&mode, &layer)),
+                                roots: vec![root.as_str()],
+                                leds: &self.leds,
+                                experimental: self.experimental,
+                                voice_on: self.voice_on,
+                                osc_on: self.osc_on,
+                                monotonic_curves: self.monotonic_curves,
+                                curve_right_click_invert: self.curve_right_click_invert,
+                                curve_presets: &self.curve_presets,
+                                voice_links: Default::default(),
+                                use_counts: Default::default(),
+                                lane: None,
+                            };
+                            lanes.show(ui, &mut editor, &shown, place)
+                        }
+                        _ => false,
+                    };
+                if !in_lanes {
+                    for cfg in &configs {
+                        action_tree(ui, index, &cfg.root_action, 0);
+                    }
+                    ui.add_space(6.0);
+                    let text = format!("{}  {}", icon::PENCIL_SIMPLE, i18n.tr("edit-override"));
+                    if ui.button(text).clicked() {
+                        ops.push(bind(None, &layer));
+                    }
                 }
             }
             _ => {
@@ -1923,13 +2132,36 @@ impl DevicesView {
                     curve_presets: &self.curve_presets,
                     voice_links: Default::default(),
                     use_counts: Default::default(),
+                    lane: None,
                 };
-                ui.horizontal(|ui| {
-                    editor.add_menu(ui, None, |kind| bind(Some(kind), &layer));
-                    if as_button && add_sequence_clicked(ui, i18n) {
-                        editor.ops.extend(button_sequence(&layer));
+                let in_lanes = match (self.lanes.as_deref_mut(), lane_shape) {
+                    (Some(lanes), Some(shape)) => {
+                        let mut shown = lanes_shown(
+                            &p.profile,
+                            &mode,
+                            shape,
+                            &lane_input,
+                            &self.vjoy_names,
+                            ui,
+                        );
+                        if shape == Shape::Value {
+                            shown.ranges = ranges(&[], &layer);
+                        }
+                        let place = crate::lanes_view::Place::Unbound {
+                            bind: bind(None, &layer),
+                        };
+                        lanes.show(ui, &mut editor, &shown, place)
                     }
-                });
+                    _ => false,
+                };
+                if !in_lanes {
+                    ui.horizontal(|ui| {
+                        editor.add_menu(ui, None, |kind| bind(Some(kind), &layer));
+                        if as_button && add_sequence_clicked(ui, i18n) {
+                            editor.ops.extend(button_sequence(&layer));
+                        }
+                    });
+                }
             }
         }
     }
@@ -2188,7 +2420,69 @@ pub(crate) fn binding_descriptions(
 
 /// The chip's tooltip: the action's name, plus the target of a vJoy mapping
 /// (e.g. "Map to virtual stick: JoyGob 1 A2") or the text of a description.
-fn chip_text(i18n: &I18n, a: &Action, vjoy_names: &HashMap<u32, String>) -> String {
+/// The parent of mode `mode`, if it has one.
+fn mode_parent<'a>(profile: &'a Profile, mode: &str) -> Option<&'a str> {
+    profile
+        .modes
+        .iter()
+        .find(|m| m.name == mode)
+        .and_then(|m| m.parent.as_deref())
+}
+
+/// A mode's colour, the accent when it has none.
+fn mode_color(profile: &Profile, mode: &str, ui: &egui::Ui) -> egui::Color32 {
+    profile
+        .modes
+        .iter()
+        .find(|m| m.name == mode)
+        .and_then(|m| m.color)
+        .map_or_else(
+            || style::accent(ui),
+            |[r, g, b]| egui::Color32::from_rgb(r, g, b),
+        )
+}
+
+/// What the lane editor draws for the shown input.
+fn lanes_shown<'a>(
+    profile: &Profile,
+    mode: &'a str,
+    shape: gob_core::lanes::Shape,
+    input: &str,
+    vjoy_names: &'a HashMap<u32, String>,
+    ui: &egui::Ui,
+) -> crate::lanes_view::Shown<'a> {
+    crate::lanes_view::Shown {
+        input: input.to_string(),
+        shape,
+        mode,
+        color: mode_color(profile, mode, ui),
+        vjoy_names,
+        ranges: None,
+    }
+}
+
+/// How many actions a sequence's root holds directly.
+fn p_action_count(profile: Option<&LoadedProfile>, root: &str) -> Option<usize> {
+    Some(profile?.profile.action(root)?.children("actions").len())
+}
+
+/// Copies of an inherited binding's actions, to make them the shown mode's own.
+fn take_over(profile: &Profile, root: &str, behavior: InputType) -> crate::action_editor::AddKind {
+    let tops = profile
+        .action(root)
+        .map(|a| a.children("actions"))
+        .unwrap_or_default();
+    let actions = profile.subtree(&tops);
+    crate::action_editor::AddKind::Paste(std::sync::Arc::new(crate::action_editor::Clip {
+        tops,
+        actions,
+        behavior,
+        names: String::new(),
+        marker: String::new(),
+    }))
+}
+
+pub(crate) fn chip_text(i18n: &I18n, a: &Action, vjoy_names: &HashMap<u32, String>) -> String {
     let key = format!("kind-{}", a.kind);
     let name = i18n.tr(&key);
     let name = if name == key { a.kind.clone() } else { name };

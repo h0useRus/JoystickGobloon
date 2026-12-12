@@ -125,6 +125,7 @@ pub fn kind_icon(kind: &str) -> &'static str {
         "response-curve" => icon::CHART_LINE,
         "change-mode" => icon::STACK,
         "tempo" => icon::TIMER,
+        gob_core::PRESS_PATTERN => icon::CURSOR_CLICK,
         "description" => icon::NOTE,
         "macro" => icon::KEYBOARD,
         "smart-toggle" => icon::TOGGLE_RIGHT,
@@ -395,6 +396,55 @@ pub struct Editor<'a> {
     pub voice_links: std::cell::OnceCell<std::collections::HashMap<String, u32>>,
     /// How many places use each action (built once per frame, when a card needs it).
     pub use_counts: std::cell::OnceCell<std::collections::HashMap<&'a str, usize>>,
+    /// Set by the lane editor while it draws a lane's cards: the lane decides activation and
+    /// which send modes and actions fit.
+    pub lane: Option<LaneCard>,
+}
+
+/// The lane a card is drawn in, and where its lane neighbours are in the child group.
+#[derive(Debug, Clone, Copy)]
+pub struct LaneCard {
+    pub lane: gob_core::lanes::Lane,
+    /// Its place in the lane.
+    pub pos: usize,
+    /// Group index of the lane's previous and next action (moves stay inside the lane).
+    pub prev: Option<usize>,
+    pub next: Option<usize>,
+    /// It can move to another lane (a button's lanes).
+    pub movable: bool,
+}
+
+/// Which column of the lane editor's add menu an action type goes in: output, program, group,
+/// timing, and for axes shape and split.
+pub(crate) fn add_group(kind: &str) -> u8 {
+    match kind {
+        "map-to-vjoy"
+        | "map-to-gamepad"
+        | "map-to-logical-device"
+        | "map-to-keyboard"
+        | "map-to-mouse" => 0,
+        "macro" | "chain" | "condition" | gob_core::BUTTON_AXIS => 2,
+        "delay" | "smart-toggle" => 3,
+        "response-curve" | "dual-axis-deadzone" => 4,
+        "split-axis" | "merge-axis" | gob_core::AXIS_ZONES | "axis-delta" | "hat-buttons" => 5,
+        _ => 1,
+    }
+}
+
+/// Icon of a lane.
+pub fn lane_icon(lane: gob_core::lanes::Lane) -> &'static str {
+    use gob_core::lanes::Lane;
+    match lane {
+        Lane::Press => icon::ARROW_LINE_DOWN,
+        Lane::Release => icon::ARROW_LINE_UP,
+        Lane::Held => icon::HAND_GRABBING,
+        Lane::Short => icon::CURSOR_CLICK,
+        Lane::Long => icon::HAND_TAP,
+        Lane::Single => icon::NUMBER_CIRCLE_ONE,
+        Lane::Double => icon::NUMBER_CIRCLE_TWO,
+        Lane::Once => icon::LIGHTNING,
+        Lane::Value => icon::CHART_LINE,
+    }
 }
 
 /// Whether one spoken press makes sense for the action, so its card offers a voice command:
@@ -547,44 +597,18 @@ impl Editor<'_> {
         ui.menu_button(
             RichText::new(icon::PLUS_CIRCLE).size(style::ICON_SIZE),
             |ui| {
-                let experimental = self.experimental;
-                // A voice command cannot start listening for voice commands.
-                let voice = self
-                    .input
-                    .is_some_and(|(d, _)| d.eq_ignore_ascii_case(gob_core::VOICE_GUID));
-                let all = addable(self.behavior, mode, self.max_gamepads > 0);
-                let (voice_on, osc_on) = (self.voice_on, self.osc_on);
-                let offered = all.into_iter().filter(|(_, _, k)| {
-                    (experimental || !matches!(k, NewAction::LightLed { .. }))
-                        && !((voice || !voice_on) && matches!(k, NewAction::VoiceInput))
-                        && (osc_on || !matches!(k, NewAction::SendOsc))
+                let lane = self.lane.map(|c| c.lane);
+                let offered = self.offered(mode).into_iter().filter(|(_, _, k)| {
+                    lane.is_none_or(|l| {
+                        gob_core::lanes::allowed_kind(l, &gob_core::Action::new(k).kind).is_ok()
+                    })
                 });
                 for (glyph, key, mut kind) in offered {
                     if ui
                         .button(format!("{glyph}  {}", self.i18n.tr(key)))
                         .clicked()
                     {
-                        if let NewAction::LightLed { device, .. } = &mut kind {
-                            *device = self.led_device_for_new();
-                        }
-                        if let NewAction::MapToVjoy {
-                            device, input_id, ..
-                        } = &mut kind
-                        {
-                            (*device, *input_id) = self.vjoy_output_for_new(ui.ctx());
-                        }
-                        if let NewAction::MapToGamepad {
-                            gamepad, control, ..
-                        } = &mut kind
-                        {
-                            (*gamepad, *control) = self.gamepad_output_for_new(ui.ctx());
-                        }
-                        if let NewAction::ButtonAxis { device, axis } = &mut kind {
-                            (*device, *axis) = self.vjoy_axis_for_new(ui.ctx());
-                        }
-                        if let NewAction::MapToLogicalDevice { input_type, id } = &mut kind {
-                            *id = self.logical_input_for_new(*input_type);
-                        }
+                        self.fill_new(ui.ctx(), &mut kind);
                         self.ops.push(make(AddKind::New(kind)));
                         ui.close();
                     }
@@ -599,6 +623,150 @@ impl Editor<'_> {
         .on_hover_text(self.i18n.tr("edit-add"));
     }
 
+    /// The actions the add menus offer for this input (settings and the input allowing).
+    fn offered(&self, mode: &str) -> Vec<(&'static str, &'static str, NewAction)> {
+        let experimental = self.experimental;
+        // A voice command cannot start listening for voice commands.
+        let voice = self
+            .input
+            .is_some_and(|(d, _)| d.eq_ignore_ascii_case(gob_core::VOICE_GUID));
+        let (voice_on, osc_on) = (self.voice_on, self.osc_on);
+        addable(self.behavior, mode, self.max_gamepads > 0)
+            .into_iter()
+            .filter(|(_, _, k)| {
+                (experimental || !matches!(k, NewAction::LightLed { .. }))
+                    && !((voice || !voice_on) && matches!(k, NewAction::VoiceInput))
+                    && (osc_on || !matches!(k, NewAction::SendOsc))
+            })
+            .collect()
+    }
+
+    /// Fills in a new action's target: the next free output, a LED device, a new logical input.
+    pub(crate) fn fill_new(&self, ctx: &egui::Context, kind: &mut NewAction) {
+        match kind {
+            NewAction::LightLed { device, .. } => *device = self.led_device_for_new(),
+            NewAction::MapToVjoy {
+                device, input_id, ..
+            } => (*device, *input_id) = self.vjoy_output_for_new(ctx),
+            NewAction::MapToGamepad {
+                gamepad, control, ..
+            } => (*gamepad, *control) = self.gamepad_output_for_new(ctx),
+            NewAction::ButtonAxis { device, axis } => {
+                (*device, *axis) = self.vjoy_axis_for_new(ctx)
+            }
+            NewAction::MapToLogicalDevice { input_type, id } => {
+                *id = self.logical_input_for_new(*input_type)
+            }
+            _ => {}
+        }
+    }
+
+    /// The lane editor's "Add to <lane>" button: a menu of actions grouped as output, program,
+    /// group and timing; those that do not fit the lane are off, saying where they belong.
+    pub(crate) fn lane_add_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        lane: gob_core::lanes::Lane,
+        color: egui::Color32,
+        parent: Option<&str>,
+        make: impl Fn(AddKind) -> Op,
+    ) {
+        use gob_core::lanes::{Why, allowed_kind};
+        let i18n = self.i18n;
+        let lane_name = i18n.tr(&format!("lane-{}", lane.name()));
+        let text = RichText::new(format!(
+            "{}  {}",
+            icon::PLUS,
+            i18n.trf("lane-add-to", &[("lane", lane_name.into())])
+        ));
+        let button =
+            egui::Button::new(text).stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.6)));
+        let mode = self
+            .profile
+            .modes
+            .first()
+            .map_or("", |m| m.name.as_str())
+            .to_string();
+        egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+            let offered: Vec<_> = self
+                .offered(&mode)
+                .into_iter()
+                .filter_map(|(glyph, key, kind)| {
+                    let kind_str = gob_core::Action::new(&kind).kind;
+                    // The lanes are the timers: no tempo or double-tap inside them.
+                    let fits = allowed_kind(lane, &kind_str);
+                    (fits != Err(Why::UseLanes)).then_some((glyph, key, kind, fits, kind_str))
+                })
+                .collect();
+            let columns: &[(u8, &str)] = if lane == gob_core::lanes::Lane::Value {
+                &[
+                    (0, "lane-group-output"),
+                    (4, "lane-group-shape"),
+                    (5, "lane-group-split"),
+                    (1, "lane-group-program"),
+                ]
+            } else {
+                &[
+                    (0, "lane-group-output"),
+                    (1, "lane-group-program"),
+                    (2, "lane-group-group"),
+                    (3, "lane-group-timing"),
+                ]
+            };
+            ui.horizontal_top(|ui| {
+                for &(group, title) in columns {
+                    let entries: Vec<_> = offered
+                        .iter()
+                        .filter(|e| add_group(&e.4) == group)
+                        .collect();
+                    if entries.is_empty() {
+                        continue;
+                    }
+                    ui.vertical(|ui| {
+                        ui.set_min_width(170.0);
+                        ui.label(RichText::new(i18n.tr(title).to_uppercase()).small().weak());
+                        for (glyph, key, kind, fits, _) in entries {
+                            let item = ui.add_enabled(
+                                fits.is_ok(),
+                                egui::Button::new(format!("{glyph}  {}", i18n.tr(key)))
+                                    .frame(false),
+                            );
+                            let item = match fits {
+                                Err(why) => item.on_disabled_hover_text(
+                                    i18n.tr(&format!("lane-why-{}", why.name())),
+                                ),
+                                Ok(()) => item,
+                            };
+                            if item.clicked() {
+                                let mut kind = kind.clone();
+                                self.fill_new(ui.ctx(), &mut kind);
+                                self.ops.push(make(AddKind::New(kind)));
+                                ui.close();
+                            }
+                        }
+                    });
+                }
+            });
+            // Merging with another axis picks that axis first.
+            if self.behavior == InputType::Axis {
+                ui.separator();
+                self.merge_menu(ui, &make);
+            }
+            if let Some(clip) = clip(ui.ctx()).filter(|c| c.behavior == self.behavior) {
+                ui.separator();
+                let tip = i18n.trf("edit-paste", &[("actions", clip.names.clone().into())]);
+                if ui
+                    .button(format!("{}  {tip}", icon::CLIPBOARD_TEXT))
+                    .clicked()
+                {
+                    self.ops.push(make(AddKind::Paste(clip)));
+                    ui.close();
+                }
+            }
+            self.existing_menu(ui, parent, &make);
+        });
+    }
+
     /// Row above an action sequence of an axis or hat: whether it runs as a button, with the
     /// axis range or hat directions that press it, and its remove button when the input has
     /// more than one sequence.
@@ -607,6 +775,7 @@ impl Editor<'_> {
         ui: &mut egui::Ui,
         cfg: &ActionConfig,
         input_type: &str,
+        switch: bool,
         removable: bool,
     ) {
         let ty = InputType::parse(input_type);
@@ -618,10 +787,11 @@ impl Editor<'_> {
         };
         ui.horizontal_wrapped(|ui| {
             let mut on = current.is_some();
-            if ui
-                .add(style::switch(&mut on, self.i18n.tr("vb-as-button")))
-                .on_hover_text(self.i18n.tr("vb-as-button-tip"))
-                .changed()
+            if switch
+                && ui
+                    .add(style::switch(&mut on, self.i18n.tr("vb-as-button")))
+                    .on_hover_text(self.i18n.tr("vb-as-button-tip"))
+                    .changed()
             {
                 let button = if on {
                     VirtualButton::default_for(ty)
@@ -718,7 +888,7 @@ impl Editor<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn card(
+    pub(crate) fn card(
         &mut self,
         ui: &mut egui::Ui,
         parent: &str,
@@ -753,29 +923,44 @@ impl Editor<'_> {
                             index,
                         });
                     }
+                    // In a lane the neighbours are the lane's, elsewhere the list's.
+                    let (prev, next) = match self.lane {
+                        Some(card) => (card.prev, card.next),
+                        None => (
+                            index.checked_sub(1),
+                            (index + 1 < count).then_some(index + 1),
+                        ),
+                    };
                     if style::icon_button(
                         ui,
-                        index + 1 < count,
+                        next.is_some(),
                         icon::CARET_DOWN,
                         &self.i18n.tr("edit-down"),
                     )
                     .clicked()
+                        && let Some(to) = next
                     {
                         self.ops.push(Op::Move {
                             parent: p.clone(),
                             group: g.clone(),
                             from: index,
-                            to: index + 1,
+                            to,
                         });
                     }
-                    if style::icon_button(ui, index > 0, icon::CARET_UP, &self.i18n.tr("edit-up"))
-                        .clicked()
+                    if style::icon_button(
+                        ui,
+                        prev.is_some(),
+                        icon::CARET_UP,
+                        &self.i18n.tr("edit-up"),
+                    )
+                    .clicked()
+                        && let Some(to) = prev
                     {
                         self.ops.push(Op::Move {
                             parent: p,
                             group: g,
                             from: index,
-                            to: index - 1,
+                            to,
                         });
                     }
                     if style::icon_button(ui, true, icon::COPY, &self.i18n.tr("edit-copy"))
@@ -789,6 +974,7 @@ impl Editor<'_> {
                             self.behavior,
                         );
                     }
+                    self.lane_menu(ui, action);
                     self.voice_button(ui, action);
                     self.shared_mark(ui, parent, group, index, id);
                     let mut label = action
@@ -808,475 +994,477 @@ impl Editor<'_> {
                     }
                 });
             });
-            match action.kind() {
-                ActionKind::MapToVjoy {
-                    device,
-                    input_type,
-                    input_id,
-                    inverted,
-                } => self.vjoy(ui, action, device, input_type, input_id, inverted),
-                ActionKind::MapToGamepad {
-                    gamepad,
-                    control,
-                    inverted,
-                } => self.gamepad(ui, action, gamepad, control, inverted),
-                ActionKind::ChangeMode { change_type, .. } => {
-                    self.change_mode(ui, action, change_type)
-                }
-                ActionKind::ResponseCurve {
-                    curve_type,
-                    deadzone,
-                    points,
-                } => self.curve(ui, action, curve_type, deadzone, &points),
-                ActionKind::Tempo {
-                    threshold,
-                    activate_on,
-                    ..
-                } => self.tempo(ui, action, threshold, activate_on, depth),
-                ActionKind::DoubleTap {
-                    threshold,
-                    activate_on,
-                    ..
-                } => self.double_tap(ui, action, threshold, activate_on, depth),
-                ActionKind::Chain { chains, timeout } => {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(icon::CLOCK_COUNTDOWN).size(style::ICON_SIZE))
-                            .on_hover_text(self.i18n.tr("edit-chain-timeout"));
-                        let mut t = timeout;
-                        let drag = style::Spin::new(&mut t)
-                            .range(0.0..=60.0)
-                            .step(0.05)
-                            .suffix(" s");
-                        if ui.add(drag).changed() {
-                            self.set(&action.id, "timeout", "float", py_float(t as f32));
-                        }
-                    });
-                    if depth <= 8 {
-                        for n in 0..chains.len() {
-                            let group = format!("chain-{n}");
-                            let title = self.i18n.trf("edit-chain-step", &[("n", (n + 1).into())]);
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!("{}  {title}", icon::LIST_NUMBERS))
-                                        .strong(),
-                                );
-                                let can = chains.len() > 1;
-                                let tip = self.i18n.tr("edit-chain-remove");
-                                if style::icon_button(ui, can, icon::TRASH, &tip).clicked() {
-                                    self.ops.push(Op::RemoveChainStep {
-                                        action: action.id.clone(),
-                                        index: n,
-                                    });
-                                }
-                            });
-                            ui.indent((&group, &action.id), |ui| {
-                                // Steps get button events, whatever the input is.
-                                let saved =
-                                    std::mem::replace(&mut self.behavior, InputType::Button);
-                                self.container(ui, &action.id, &group, depth + 1);
-                                self.behavior = saved;
-                            });
-                        }
-                        let text = format!("{}  {}", icon::PLUS, self.i18n.tr("edit-chain-add"));
-                        if ui.button(text).clicked() {
-                            self.ops.push(Op::AddChainStep(action.id.clone()));
-                        }
+            self.card_body(ui, action, depth);
+        });
+        ui.add_space(4.0);
+    }
+
+    /// What an action card shows under its title: the editors of its kind.
+    pub(crate) fn card_body(&mut self, ui: &mut egui::Ui, action: &Action, depth: usize) {
+        let id = action.id.as_str();
+        match action.kind() {
+            ActionKind::MapToVjoy {
+                device,
+                input_type,
+                input_id,
+                inverted,
+            } => self.vjoy(ui, action, device, input_type, input_id, inverted),
+            ActionKind::MapToGamepad {
+                gamepad,
+                control,
+                inverted,
+            } => self.gamepad(ui, action, gamepad, control, inverted),
+            ActionKind::ChangeMode { change_type, .. } => self.change_mode(ui, action, change_type),
+            ActionKind::ResponseCurve {
+                curve_type,
+                deadzone,
+                points,
+            } => self.curve(ui, action, curve_type, deadzone, &points),
+            ActionKind::Tempo {
+                threshold,
+                activate_on,
+                ..
+            } => self.tempo(ui, action, threshold, activate_on, depth),
+            ActionKind::DoubleTap {
+                threshold,
+                activate_on,
+                ..
+            } => self.double_tap(ui, action, threshold, activate_on, depth),
+            ActionKind::PressPattern {
+                long_threshold,
+                double_window,
+                ..
+            } => self.press_pattern(ui, action, long_threshold, double_window, depth),
+            ActionKind::Chain { chains, timeout } => {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(icon::CLOCK_COUNTDOWN).size(style::ICON_SIZE))
+                        .on_hover_text(self.i18n.tr("edit-chain-timeout"));
+                    let mut t = timeout;
+                    let drag = style::Spin::new(&mut t)
+                        .range(0.0..=60.0)
+                        .step(0.05)
+                        .suffix(" s");
+                    if ui.add(drag).changed() {
+                        self.set(&action.id, "timeout", "float", py_float(t as f32));
                     }
-                }
-                ActionKind::HatButtons { directions } => {
-                    let eight = directions.len() == 9;
-                    ui.horizontal(|ui| {
-                        for (count, glyph, key) in [
-                            (4, icon::NUMBER_CIRCLE_FOUR, "edit-hat-four"),
-                            (8, icon::NUMBER_CIRCLE_EIGHT, "edit-hat-eight"),
-                        ] {
-                            let on = eight == (count == 8);
-                            if style::icon_toggle(ui, on, glyph, &self.i18n.tr(key)).clicked()
-                                && !on
-                            {
-                                self.ops.push(Op::HatButtonCount {
+                });
+                if depth <= 8 {
+                    for n in 0..chains.len() {
+                        let group = format!("chain-{n}");
+                        let title = self.i18n.trf("edit-chain-step", &[("n", (n + 1).into())]);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("{}  {title}", icon::LIST_NUMBERS)).strong(),
+                            );
+                            let can = chains.len() > 1;
+                            let tip = self.i18n.tr("edit-chain-remove");
+                            if style::icon_button(ui, can, icon::TRASH, &tip).clicked() {
+                                self.ops.push(Op::RemoveChainStep {
                                     action: action.id.clone(),
-                                    count,
+                                    index: n,
                                 });
                             }
-                        }
-                    });
-                    let keys: Vec<String> = directions
-                        .iter()
-                        .map(|(tag, ..)| format!("hat-{}", tag.to_ascii_lowercase()))
-                        .collect();
-                    let groups: Vec<(&str, &str, &str)> = directions
-                        .iter()
-                        .zip(&keys)
-                        .map(|((tag, d, _), key)| (*tag, hat_glyph(*d), key.as_str()))
-                        .collect();
-                    self.nested(ui, &action.id, &groups, InputType::Button, depth);
+                        });
+                        ui.indent((&group, &action.id), |ui| {
+                            // Steps get button events, whatever the input is.
+                            let saved = std::mem::replace(&mut self.behavior, InputType::Button);
+                            self.container(ui, &action.id, &group, depth + 1);
+                            self.behavior = saved;
+                        });
+                    }
+                    let text = format!("{}  {}", icon::PLUS, self.i18n.tr("edit-chain-add"));
+                    if ui.button(text).clicked() {
+                        self.ops.push(Op::AddChainStep(action.id.clone()));
+                    }
                 }
-                ActionKind::Condition {
-                    all, conditions, ..
-                } => self.condition(ui, action, all, &conditions, depth),
-                ActionKind::MapToLogicalDevice {
-                    input_type,
-                    id,
-                    inverted,
-                    relative,
-                } => self.logical_target(ui, action, input_type, id, inverted, relative),
-                ActionKind::LoadProfile { file } => {
-                    let filter = ("file-filter-gremlin", &["xml"][..]);
-                    self.file_field(ui, &action.id, "load-profile", file, Some(filter));
-                    self.activation(ui, action);
-                }
-                ActionKind::PlaySound { file, volume } => {
-                    let filter = ("file-filter-sound", &["wav", "mp3", "ogg", "flac"][..]);
-                    self.file_field(ui, &action.id, "filename", file, Some(filter));
-                    ui.horizontal(|ui| {
-                        let can = std::path::Path::new(file).is_file();
-                        if style::icon_button(ui, can, icon::PLAY, &self.i18n.tr("edit-preview"))
-                            .clicked()
-                        {
-                            self.ops.push(Op::PreviewSound {
-                                file: file.to_string(),
-                                volume,
+            }
+            ActionKind::HatButtons { directions } => {
+                let eight = directions.len() == 9;
+                ui.horizontal(|ui| {
+                    for (count, glyph, key) in [
+                        (4, icon::NUMBER_CIRCLE_FOUR, "edit-hat-four"),
+                        (8, icon::NUMBER_CIRCLE_EIGHT, "edit-hat-eight"),
+                    ] {
+                        let on = eight == (count == 8);
+                        if style::icon_toggle(ui, on, glyph, &self.i18n.tr(key)).clicked() && !on {
+                            self.ops.push(Op::HatButtonCount {
+                                action: action.id.clone(),
+                                count,
                             });
                         }
-                        ui.label(RichText::new(icon::SPEAKER_HIGH).size(style::ICON_SIZE))
-                            .on_hover_text(self.i18n.tr("edit-volume"));
-                        let mut v = volume;
-                        if style::slider(ui, &mut v, 0..=100, 1.0, "").changed() {
-                            self.set(&action.id, "volume", "int", v.to_string());
-                        }
-                        ui.separator();
-                        self.activation(ui, action);
-                    });
-                }
-                ActionKind::LightLed { .. } if !self.experimental => {
-                    ui.label(RichText::new(self.i18n.tr("edit-not-editable")).weak());
-                }
-                ActionKind::LightLed {
-                    device,
-                    led,
+                    }
+                });
+                let keys: Vec<String> = directions
+                    .iter()
+                    .map(|(tag, ..)| format!("hat-{}", tag.to_ascii_lowercase()))
+                    .collect();
+                let groups: Vec<(&str, &str, &str)> = directions
+                    .iter()
+                    .zip(&keys)
+                    .map(|((tag, d, _), key)| (*tag, hat_glyph(*d), key.as_str()))
+                    .collect();
+                self.nested(ui, &action.id, &groups, InputType::Button, depth);
+            }
+            ActionKind::Condition {
+                all, conditions, ..
+            } => self.condition(ui, action, all, &conditions, depth),
+            ActionKind::MapToLogicalDevice {
+                input_type,
+                id,
+                inverted,
+                relative,
+            } => self.logical_target(ui, action, input_type, id, inverted, relative),
+            ActionKind::LoadProfile { file } => {
+                let filter = ("file-filter-gremlin", &["xml"][..]);
+                self.file_field(ui, &action.id, "load-profile", file, Some(filter));
+                self.activation(ui, action);
+            }
+            ActionKind::PlaySound { file, volume } => {
+                let filter = ("file-filter-sound", &["wav", "mp3", "ogg", "flac"][..]);
+                self.file_field(ui, &action.id, "filename", file, Some(filter));
+                ui.horizontal(|ui| {
+                    let can = std::path::Path::new(file).is_file();
+                    if style::icon_button(ui, can, icon::PLAY, &self.i18n.tr("edit-preview"))
+                        .clicked()
+                    {
+                        self.ops.push(Op::PreviewSound {
+                            file: file.to_string(),
+                            volume,
+                        });
+                    }
+                    ui.label(RichText::new(icon::SPEAKER_HIGH).size(style::ICON_SIZE))
+                        .on_hover_text(self.i18n.tr("edit-volume"));
+                    let mut v = volume;
+                    if style::slider(ui, &mut v, 0..=100, 1.0, "").changed() {
+                        self.set(&action.id, "volume", "int", v.to_string());
+                    }
+                    ui.separator();
+                    self.activation(ui, action);
+                });
+            }
+            ActionKind::LightLed { .. } if !self.experimental => {
+                ui.label(RichText::new(self.i18n.tr("edit-not-editable")).weak());
+            }
+            ActionKind::LightLed {
+                device,
+                led,
+                element,
+                color,
+                color2,
+                blend,
+                mode,
+                on_activate,
+            } => {
+                let value = crate::leds::LedValue {
+                    id: led,
                     element,
                     color,
                     color2,
                     blend,
                     mode,
-                    on_activate,
-                } => {
-                    let value = crate::leds::LedValue {
-                        id: led,
-                        element,
-                        color,
-                        color2,
-                        blend,
-                        mode,
-                    };
-                    self.light_led(ui, action, device, value, on_activate)
-                }
-                ActionKind::TextToSpeech {
-                    text,
-                    voice,
-                    queue_mode,
-                    rate,
-                    volume,
-                    pitch,
-                } => self.speech(ui, action, text, voice, queue_mode, [rate, volume, pitch]),
-                ActionKind::DualAxisDeadzone {
-                    axis1,
-                    axis2,
-                    inner,
-                    outer,
-                    ..
-                } => {
-                    let id = action.id.clone();
-                    ui.horizontal(|ui| {
-                        ui.label(self.i18n.tr("edit-merge-name"));
-                        let mut label = action.str("label").unwrap_or_default().to_string();
-                        let edit = style::text_field(&mut label).desired_width(180.0);
-                        if ui.add(edit).changed() {
-                            self.set(&id, "label", "string", label);
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        for (name, value, glyph, key) in [
-                            (
-                                "inner-deadzone",
-                                inner,
-                                icon::CIRCLE_DASHED,
-                                "edit-dual-inner",
-                            ),
-                            ("outer-deadzone", outer, icon::SQUARE, "edit-dual-outer"),
-                        ] {
-                            ui.label(RichText::new(glyph).size(style::ICON_SIZE))
-                                .on_hover_text(self.i18n.tr(key));
-                            let mut v = value as f32;
-                            let drag = style::Spin::new(&mut v)
-                                .range(0.0..=1.0)
-                                .step(0.005)
-                                .decimals(3);
-                            if ui.add(drag).changed() {
-                                self.set(&id, name, "float", py_float(v));
-                            }
-                        }
-                    });
-                    if (outer - inner).abs() < 0.01 {
-                        ui.colored_label(
-                            ui.visuals().warn_fg_color,
-                            self.i18n.tr("edit-dual-close"),
-                        );
+                };
+                self.light_led(ui, action, device, value, on_activate)
+            }
+            ActionKind::TextToSpeech {
+                text,
+                voice,
+                queue_mode,
+                rate,
+                volume,
+                pitch,
+            } => self.speech(ui, action, text, voice, queue_mode, [rate, volume, pitch]),
+            ActionKind::DualAxisDeadzone {
+                axis1,
+                axis2,
+                inner,
+                outer,
+                ..
+            } => {
+                let id = action.id.clone();
+                ui.horizontal(|ui| {
+                    ui.label(self.i18n.tr("edit-merge-name"));
+                    let mut label = action.str("label").unwrap_or_default().to_string();
+                    let edit = style::text_field(&mut label).desired_width(180.0);
+                    if ui.add(edit).changed() {
+                        self.set(&id, "label", "string", label);
                     }
-                    self.axis_pickers(ui, &id, [axis1, axis2]);
-                    self.nested(
-                        ui,
-                        &action.id,
-                        &[
-                            (
-                                "output1-actions",
-                                icon::NUMBER_CIRCLE_ONE,
-                                "edit-dual-first",
-                            ),
-                            (
-                                "output2-actions",
-                                icon::NUMBER_CIRCLE_TWO,
-                                "edit-dual-second",
-                            ),
-                        ],
-                        InputType::Axis,
-                        depth,
-                    );
-                }
-                ActionKind::AxisDelta { threshold, .. } => {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(icon::RULER).size(style::ICON_SIZE))
-                            .on_hover_text(self.i18n.tr("edit-delta-threshold"));
-                        let mut t = threshold as f32;
-                        let drag = style::Spin::new(&mut t)
-                            .range(0.0001..=2.0)
-                            .step(0.005)
-                            .decimals(3);
-                        if ui.add(drag).changed() {
-                            self.set(&action.id, "threshold", "float", py_float(t));
-                        }
-                    });
-                    self.nested(
-                        ui,
-                        &action.id,
-                        &[
-                            (
-                                "positive-actions",
-                                icon::ARROW_FAT_UP,
-                                "edit-delta-positive",
-                            ),
-                            (
-                                "negative-actions",
-                                icon::ARROW_FAT_DOWN,
-                                "edit-delta-negative",
-                            ),
-                        ],
-                        InputType::Button,
-                        depth,
-                    );
-                }
-                ActionKind::MergeAxis {
-                    axis1,
-                    axis2,
-                    operation,
-                    ..
-                } => {
-                    self.merge_axis(ui, action, [axis1, axis2], operation);
-                    self.nested(
-                        ui,
-                        &action.id,
-                        &[("actions", icon::ARROWS_IN_SIMPLE, "edit-merged")],
-                        InputType::Axis,
-                        depth,
-                    );
-                }
-                ActionKind::MapToMouse(mouse) => self.mouse(ui, action, mouse),
-                ActionKind::Delay {
-                    seconds,
-                    while_held,
-                    ..
-                } => {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(icon::HOURGLASS_MEDIUM).size(style::ICON_SIZE))
-                            .on_hover_text(self.i18n.tr("edit-delay-wait"));
-                        let mut t = seconds as f32;
-                        let spin = style::Spin::new(&mut t)
-                            .range(0.0..=600.0)
-                            .step(0.05)
-                            .suffix(" s");
-                        if ui.add(spin).changed() {
-                            self.set(&action.id, "delay", "float", py_float(t));
-                        }
-                        let mut held = while_held;
-                        if ui
-                            .add(style::switch(&mut held, self.i18n.tr("edit-delay-held")))
-                            .on_hover_text(self.i18n.tr("edit-delay-held-tip"))
-                            .changed()
-                        {
-                            let v = if held { "True" } else { "False" };
-                            self.set(&action.id, "while-held", "bool", v);
-                        }
-                    });
-                    self.nested(
-                        ui,
-                        &action.id,
-                        &[("actions", icon::HOURGLASS_MEDIUM, "kind-delay")],
-                        InputType::Button,
-                        depth,
-                    );
-                }
-                ActionKind::SmartToggle { delay, .. } => {
-                    self.seconds(ui, &action.id, "delay", "edit-delay", delay);
-                    self.nested(
-                        ui,
-                        &action.id,
-                        &[("actions", icon::TOGGLE_RIGHT, "kind-smart-toggle")],
-                        InputType::Button,
-                        depth,
-                    );
-                }
-                ActionKind::SplitAxis { split, .. } => {
-                    ui.horizontal(|ui| {
-                        ui.label(self.i18n.tr("edit-split"));
-                        let mut v = split as f32;
+                });
+                ui.horizontal(|ui| {
+                    for (name, value, glyph, key) in [
+                        (
+                            "inner-deadzone",
+                            inner,
+                            icon::CIRCLE_DASHED,
+                            "edit-dual-inner",
+                        ),
+                        ("outer-deadzone", outer, icon::SQUARE, "edit-dual-outer"),
+                    ] {
+                        ui.label(RichText::new(glyph).size(style::ICON_SIZE))
+                            .on_hover_text(self.i18n.tr(key));
+                        let mut v = value as f32;
                         let drag = style::Spin::new(&mut v)
-                            .range(-1.0..=1.0)
+                            .range(0.0..=1.0)
                             .step(0.005)
                             .decimals(3);
                         if ui.add(drag).changed() {
-                            self.set(&action.id, "split-value", "float", py_float(v));
+                            self.set(&id, name, "float", py_float(v));
                         }
-                    });
-                    self.nested(
-                        ui,
-                        &action.id,
-                        &[
-                            ("lower-actions", icon::ARROW_LINE_DOWN, "edit-lower"),
-                            ("upper-actions", icon::ARROW_LINE_UP, "edit-upper"),
-                        ],
-                        InputType::Axis,
-                        depth,
-                    );
+                    }
+                });
+                if (outer - inner).abs() < 0.01 {
+                    ui.colored_label(ui.visuals().warn_fg_color, self.i18n.tr("edit-dual-close"));
                 }
-                ActionKind::AxisZones { points, zones } => {
-                    self.axis_zones(ui, &action.id, &points, &zones, depth);
-                }
-                ActionKind::PauseResume { operation } => {
-                    ui.horizontal(|ui| {
-                        for op in ["Pause", "Resume", "Toggle"] {
-                            if ui
-                                .radio(
-                                    operation.trim() == op,
-                                    self.i18n.tr(&format!("pause-op-{}", op.to_lowercase())),
-                                )
-                                .clicked()
-                            {
-                                self.set(&action.id, "operation", "string", op);
-                            }
-                        }
-                        ui.separator();
-                        self.activation(ui, action);
-                    });
-                }
-                ActionKind::RunCommand {
-                    executable,
-                    arguments,
-                } => {
-                    egui::Grid::new(("run", &action.id))
-                        .num_columns(2)
-                        .spacing([10.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.label(self.i18n.tr("run-executable"));
-                            ui.horizontal(|ui| {
-                                let mut exe = executable.to_string();
-                                if ui
-                                    .add(style::text_field(&mut exe).desired_width(320.0))
-                                    .changed()
-                                {
-                                    self.set(&action.id, "executable", "string", exe);
-                                }
-                                if style::icon_button(
-                                    ui,
-                                    true,
-                                    icon::FOLDER_OPEN,
-                                    &self.i18n.tr("run-browse"),
-                                )
-                                .clicked()
-                                    && let Some(path) = rfd::FileDialog::new().pick_file()
-                                {
-                                    self.set(
-                                        &action.id,
-                                        "executable",
-                                        "string",
-                                        path.display().to_string(),
-                                    );
-                                }
-                            });
-                            ui.end_row();
-                            ui.label(self.i18n.tr("run-arguments"));
-                            let mut args = arguments.to_string();
-                            if ui
-                                .add(style::text_field(&mut args).desired_width(320.0))
-                                .changed()
-                            {
-                                self.set(&action.id, "arguments", "string", args);
-                            }
-                            ui.end_row();
-                        });
-                    ui.horizontal(|ui| self.activation(ui, action));
-                }
-                ActionKind::SendOsc {
-                    host,
-                    port,
-                    address,
-                    args,
-                } => self.send_osc(ui, action, host, port, address, &args),
-                ActionKind::Description { text } => {
-                    let mut text = text.to_string();
-                    let note = style::EditableText::new(&mut text, ("description", id))
-                        .multiline()
-                        .panel()
-                        .hint(self.i18n.tr("edit-description-hint"));
+                self.axis_pickers(ui, &id, [axis1, axis2]);
+                self.nested(
+                    ui,
+                    &action.id,
+                    &[
+                        (
+                            "output1-actions",
+                            icon::NUMBER_CIRCLE_ONE,
+                            "edit-dual-first",
+                        ),
+                        (
+                            "output2-actions",
+                            icon::NUMBER_CIRCLE_TWO,
+                            "edit-dual-second",
+                        ),
+                    ],
+                    InputType::Axis,
+                    depth,
+                );
+            }
+            ActionKind::AxisDelta { threshold, .. } => {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(icon::RULER).size(style::ICON_SIZE))
+                        .on_hover_text(self.i18n.tr("edit-delta-threshold"));
+                    let mut t = threshold as f32;
+                    let drag = style::Spin::new(&mut t)
+                        .range(0.0001..=2.0)
+                        .step(0.005)
+                        .decimals(3);
+                    if ui.add(drag).changed() {
+                        self.set(&action.id, "threshold", "float", py_float(t));
+                    }
+                });
+                self.nested(
+                    ui,
+                    &action.id,
+                    &[
+                        (
+                            "positive-actions",
+                            icon::ARROW_FAT_UP,
+                            "edit-delta-positive",
+                        ),
+                        (
+                            "negative-actions",
+                            icon::ARROW_FAT_DOWN,
+                            "edit-delta-negative",
+                        ),
+                    ],
+                    InputType::Button,
+                    depth,
+                );
+            }
+            ActionKind::MergeAxis {
+                axis1,
+                axis2,
+                operation,
+                ..
+            } => {
+                self.merge_axis(ui, action, [axis1, axis2], operation);
+                self.nested(
+                    ui,
+                    &action.id,
+                    &[("actions", icon::ARROWS_IN_SIMPLE, "edit-merged")],
+                    InputType::Axis,
+                    depth,
+                );
+            }
+            ActionKind::MapToMouse(mouse) => self.mouse(ui, action, mouse),
+            ActionKind::Delay {
+                seconds,
+                while_held,
+                ..
+            } => {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(icon::HOURGLASS_MEDIUM).size(style::ICON_SIZE))
+                        .on_hover_text(self.i18n.tr("edit-delay-wait"));
+                    let mut t = seconds as f32;
+                    let spin = style::Spin::new(&mut t)
+                        .range(0.0..=600.0)
+                        .step(0.05)
+                        .suffix(" s");
+                    if ui.add(spin).changed() {
+                        self.set(&action.id, "delay", "float", py_float(t));
+                    }
+                    let mut held = while_held;
                     if ui
-                        .add(note)
-                        .on_hover_text(self.i18n.tr("edit-click-to-edit"))
+                        .add(style::switch(&mut held, self.i18n.tr("edit-delay-held")))
+                        .on_hover_text(self.i18n.tr("edit-delay-held-tip"))
                         .changed()
                     {
-                        self.set(id, "description", "string", text);
+                        let v = if held { "True" } else { "False" };
+                        self.set(&action.id, "while-held", "bool", v);
                     }
-                }
-                ActionKind::Root { .. } => {
-                    for g in child_groups("root") {
-                        self.container(ui, id, g, depth + 1);
+                });
+                self.nested(
+                    ui,
+                    &action.id,
+                    &[("actions", icon::HOURGLASS_MEDIUM, "kind-delay")],
+                    InputType::Button,
+                    depth,
+                );
+            }
+            ActionKind::SmartToggle { delay, .. } => {
+                self.seconds(ui, &action.id, "delay", "edit-delay", delay);
+                self.nested(
+                    ui,
+                    &action.id,
+                    &[("actions", icon::TOGGLE_RIGHT, "kind-smart-toggle")],
+                    InputType::Button,
+                    depth,
+                );
+            }
+            ActionKind::SplitAxis { split, .. } => {
+                ui.horizontal(|ui| {
+                    ui.label(self.i18n.tr("edit-split"));
+                    let mut v = split as f32;
+                    let drag = style::Spin::new(&mut v)
+                        .range(-1.0..=1.0)
+                        .step(0.005)
+                        .decimals(3);
+                    if ui.add(drag).changed() {
+                        self.set(&action.id, "split-value", "float", py_float(v));
                     }
-                }
-                ActionKind::MapToKeyboard { keys } => {
-                    let id = egui::Id::unique(("keys", &action.id));
-                    if let Some(keys) = crate::key_capture::keys_field(ui, id, &keys, self.i18n) {
-                        self.ops.push(Op::SetKeys {
-                            action: action.id.clone(),
-                            keys,
+                });
+                self.nested(
+                    ui,
+                    &action.id,
+                    &[
+                        ("lower-actions", icon::ARROW_LINE_DOWN, "edit-lower"),
+                        ("upper-actions", icon::ARROW_LINE_UP, "edit-upper"),
+                    ],
+                    InputType::Axis,
+                    depth,
+                );
+            }
+            ActionKind::AxisZones { points, zones } => {
+                self.axis_zones(ui, &action.id, &points, &zones, depth);
+            }
+            ActionKind::PauseResume { operation } => {
+                ui.horizontal(|ui| {
+                    for op in ["Pause", "Resume", "Toggle"] {
+                        if ui
+                            .radio(
+                                operation.trim() == op,
+                                self.i18n.tr(&format!("pause-op-{}", op.to_lowercase())),
+                            )
+                            .clicked()
+                        {
+                            self.set(&action.id, "operation", "string", op);
+                        }
+                    }
+                    ui.separator();
+                    self.activation(ui, action);
+                });
+            }
+            ActionKind::RunCommand {
+                executable,
+                arguments,
+            } => {
+                egui::Grid::new(("run", &action.id))
+                    .num_columns(2)
+                    .spacing([10.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label(self.i18n.tr("run-executable"));
+                        ui.horizontal(|ui| {
+                            let mut exe = executable.to_string();
+                            if ui
+                                .add(style::text_field(&mut exe).desired_width(320.0))
+                                .changed()
+                            {
+                                self.set(&action.id, "executable", "string", exe);
+                            }
+                            if style::icon_button(
+                                ui,
+                                true,
+                                icon::FOLDER_OPEN,
+                                &self.i18n.tr("run-browse"),
+                            )
+                            .clicked()
+                                && let Some(path) = rfd::FileDialog::new().pick_file()
+                            {
+                                self.set(
+                                    &action.id,
+                                    "executable",
+                                    "string",
+                                    path.display().to_string(),
+                                );
+                            }
                         });
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        self.activation(ui, action);
-                        ui.separator();
-                        self.send_mode(ui, action);
+                        ui.end_row();
+                        ui.label(self.i18n.tr("run-arguments"));
+                        let mut args = arguments.to_string();
+                        if ui
+                            .add(style::text_field(&mut args).desired_width(320.0))
+                            .changed()
+                        {
+                            self.set(&action.id, "arguments", "string", args);
+                        }
+                        ui.end_row();
                     });
-                }
-                ActionKind::Macro { steps, repeat, .. } => {
-                    self.macro_editor(ui, action, &steps, repeat);
-                    ui.horizontal(|ui| self.activation(ui, action));
-                }
-                ActionKind::VoiceInput { microphone } => self.voice_input(ui, action, microphone),
-                ActionKind::ButtonAxis(axis) => self.button_axis(ui, action, &axis),
-                ActionKind::Other => {
-                    ui.label(RichText::new(self.i18n.tr("edit-not-editable")).weak());
+                ui.horizontal(|ui| self.activation(ui, action));
+            }
+            ActionKind::SendOsc {
+                host,
+                port,
+                address,
+                args,
+            } => self.send_osc(ui, action, host, port, address, &args),
+            ActionKind::Description { text } => {
+                let mut text = text.to_string();
+                let note = style::EditableText::new(&mut text, ("description", id))
+                    .multiline()
+                    .panel()
+                    .hint(self.i18n.tr("edit-description-hint"));
+                if ui
+                    .add(note)
+                    .on_hover_text(self.i18n.tr("edit-click-to-edit"))
+                    .changed()
+                {
+                    self.set(id, "description", "string", text);
                 }
             }
-        });
-        ui.add_space(4.0);
+            ActionKind::Root { .. } => {
+                for g in child_groups("root") {
+                    self.container(ui, id, g, depth + 1);
+                }
+            }
+            ActionKind::MapToKeyboard { keys } => {
+                let id = egui::Id::unique(("keys", &action.id));
+                if let Some(keys) = crate::key_capture::keys_field(ui, id, &keys, self.i18n) {
+                    self.ops.push(Op::SetKeys {
+                        action: action.id.clone(),
+                        keys,
+                    });
+                }
+                ui.horizontal_wrapped(|ui| {
+                    self.activation(ui, action);
+                    ui.separator();
+                    self.send_mode(ui, action);
+                });
+            }
+            ActionKind::Macro { steps, repeat, .. } => {
+                self.macro_editor(ui, action, &steps, repeat);
+                ui.horizontal(|ui| self.activation(ui, action));
+            }
+            ActionKind::VoiceInput { microphone } => self.voice_input(ui, action, microphone),
+            ActionKind::ButtonAxis(axis) => self.button_axis(ui, action, &axis),
+            ActionKind::Other => {
+                ui.label(RichText::new(self.i18n.tr("edit-not-editable")).weak());
+            }
+        }
     }
 
     /// Axis zones: each zone with its stretch, output and actions, the points between them.
@@ -1396,7 +1584,60 @@ impl Editor<'_> {
         });
     }
 
+    /// In the lane editor: moves the card to another lane where its action fits.
+    pub(crate) fn lane_menu(&mut self, ui: &mut egui::Ui, action: &Action) {
+        use gob_core::lanes::{Lane, allowed_kind};
+        let (Some(card), Some(&root)) = (self.lane, self.roots.first()) else {
+            return;
+        };
+        if !card.movable {
+            return;
+        }
+        let i18n = self.i18n;
+        ui.menu_button(
+            RichText::new(icon::ARROWS_LEFT_RIGHT).size(style::ICON_SIZE),
+            |ui| {
+                for to in Lane::BUTTON.into_iter().filter(|&l| l != card.lane) {
+                    let name = i18n.tr(&format!("lane-{}", to.name()));
+                    let fits = allowed_kind(to, &action.kind);
+                    let item = ui.add_enabled(
+                        fits.is_ok(),
+                        egui::Button::new(format!("{}  {name}", lane_icon(to))),
+                    );
+                    let item = match fits {
+                        Err(why) => item
+                            .on_disabled_hover_text(i18n.tr(&format!("lane-why-{}", why.name()))),
+                        Ok(()) => item,
+                    };
+                    if item.clicked() {
+                        self.ops.push(Op::MoveToLane {
+                            root: root.to_string(),
+                            from: card.lane,
+                            index: card.pos,
+                            to,
+                        });
+                        ui.close();
+                    }
+                }
+            },
+        )
+        .response
+        .on_hover_text(i18n.tr("lane-move"));
+    }
+
     pub(crate) fn activation(&mut self, ui: &mut egui::Ui, action: &Action) {
+        // In a lane the lane decides when the action runs.
+        if let Some(card) = self.lane {
+            let name = self.i18n.tr(&format!("lane-{}", card.lane.name()));
+            let tip = self.i18n.trf("lane-runs-in", &[("lane", name.into())]);
+            ui.label(
+                RichText::new(lane_icon(card.lane))
+                    .size(style::ICON_SIZE)
+                    .weak(),
+            )
+            .on_hover_text(tip);
+            return;
+        }
         let current = action.str("activation-mode").unwrap_or("both");
         for (value, glyph, key) in [
             ("press", icon::ARROW_LINE_DOWN, "edit-on-press"),
@@ -1418,30 +1659,52 @@ impl Editor<'_> {
         let tip = i18n.tr("send-mode-tip");
         let name = |m: SendMode| i18n.tr(&format!("send-{}", m.name()));
         let mut picked = None;
+        if let Some(card) = self.lane {
+            // One icon per mode; those that do not fit the lane are off, saying where they do.
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon::PAPER_PLANE_TILT).size(style::ICON_SIZE))
+                    .on_hover_text(&tip);
+                let color = style::accent(ui);
+                for m in SendMode::ALL {
+                    let fits = gob_core::lanes::allowed_send(card.lane, m);
+                    let r =
+                        crate::lanes_view::chip(ui, m == send.mode, fits.is_ok(), &name(m), color);
+                    let r = match fits {
+                        Err(why) => r.on_hover_text(i18n.tr(&format!("lane-why-{}", why.name()))),
+                        Ok(()) => r.on_hover_text(i18n.tr(&format!("send-{}-tip", m.name()))),
+                    };
+                    if r.clicked() {
+                        picked = Some(m);
+                    }
+                }
+            });
+        }
         // The icon wraps together with its list: a new row when both do not fit.
         let spacing = ui.spacing();
         let width = style::ICON_SIZE + spacing.combo_width + 3.0 * spacing.item_spacing.x;
-        if ui.available_size_before_wrap().x < width {
+        if self.lane.is_none() && ui.available_size_before_wrap().x < width {
             ui.end_row();
         }
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(icon::PAPER_PLANE_TILT).size(style::ICON_SIZE))
-                .on_hover_text(&tip);
-            egui::ComboBox::from_id_salt(("send-mode", &id))
-                .selected_text(name(send.mode))
-                .show_ui(ui, |ui| {
-                    for m in SendMode::ALL {
-                        let item = ui
-                            .selectable_label(m == send.mode, name(m))
-                            .on_hover_text(i18n.tr(&format!("send-{}-tip", m.name())));
-                        if item.clicked() {
-                            picked = Some(m);
+        if self.lane.is_none() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon::PAPER_PLANE_TILT).size(style::ICON_SIZE))
+                    .on_hover_text(&tip);
+                egui::ComboBox::from_id_salt(("send-mode", &id))
+                    .selected_text(name(send.mode))
+                    .show_ui(ui, |ui| {
+                        for m in SendMode::ALL {
+                            let item = ui
+                                .selectable_label(m == send.mode, name(m))
+                                .on_hover_text(i18n.tr(&format!("send-{}-tip", m.name())));
+                            if item.clicked() {
+                                picked = Some(m);
+                            }
                         }
-                    }
-                })
-                .response
-                .on_hover_text(&tip);
-        });
+                    })
+                    .response
+                    .on_hover_text(&tip);
+            });
+        }
         match picked.filter(|&m| m != send.mode) {
             // Hold is the plain action, as Gremlin knows it.
             Some(SendMode::Hold) => {
@@ -1810,7 +2073,7 @@ impl Editor<'_> {
 
     /// Device and output for a new map-to-vjoy: the device picked last (else the first), and
     /// its first output of the input's type that nothing uses yet.
-    fn vjoy_output_for_new(&self, ctx: &egui::Context) -> (u32, u32) {
+    pub(crate) fn vjoy_output_for_new(&self, ctx: &egui::Context) -> (u32, u32) {
         let devices = self.vjoy_devices();
         let last: Option<u32> = ctx.data(|m| m.get_temp(egui::Id::unique(LAST_VJOY_DEVICE)));
         let Some(device) = last
@@ -1831,7 +2094,7 @@ impl Editor<'_> {
 
     /// Gamepad and control for a new map-to-gamepad: the gamepad picked last (else the first),
     /// and its first control that suits the input and nothing uses yet.
-    fn gamepad_output_for_new(&self, ctx: &egui::Context) -> (u32, String) {
+    pub(crate) fn gamepad_output_for_new(&self, ctx: &egui::Context) -> (u32, String) {
         let pads = self.gamepad_ids();
         let last: Option<u32> = ctx.data(|m| m.get_temp(egui::Id::unique(LAST_GAMEPAD)));
         let pad = last
@@ -1848,7 +2111,7 @@ impl Editor<'_> {
 
     /// Logical input for a new map-to-logical-device: the first of that type nothing uses yet,
     /// else 0 (a new one).
-    fn logical_input_for_new(&self, input_type: InputType) -> u32 {
+    pub(crate) fn logical_input_for_new(&self, input_type: InputType) -> u32 {
         let used = self.profile.output_usage(Some(self.edit_mode()));
         self.profile
             .logical_inputs()
@@ -3055,6 +3318,51 @@ impl Editor<'_> {
         for (group, glyph, key) in [
             ("single-actions", icon::NUMBER_CIRCLE_ONE, "edit-single"),
             ("double-actions", icon::NUMBER_CIRCLE_TWO, "edit-double"),
+        ] {
+            ui.label(RichText::new(format!("{glyph}  {}", self.i18n.tr(key))).strong());
+            ui.indent((group, &id), |ui| {
+                let saved = self.behavior;
+                self.behavior = InputType::Button;
+                self.container(ui, &id, group, depth + 1);
+                self.behavior = saved;
+            });
+        }
+    }
+
+    /// press-pattern: its two times, then single, double and long actions.
+    fn press_pattern(
+        &mut self,
+        ui: &mut egui::Ui,
+        action: &Action,
+        long_threshold: f64,
+        double_window: f64,
+        depth: usize,
+    ) {
+        let id = action.id.clone();
+        ui.horizontal(|ui| {
+            for (name, key, value) in [
+                ("long-threshold", "edit-threshold", long_threshold),
+                ("double-window", "edit-tap-threshold", double_window),
+            ] {
+                ui.label(RichText::new(icon::TIMER).size(style::ICON_SIZE))
+                    .on_hover_text(self.i18n.tr(key));
+                let mut t = value;
+                let spin = style::Spin::new(&mut t)
+                    .range(0.05..=10.0)
+                    .step(0.01)
+                    .suffix(" s");
+                if ui.add(spin).on_hover_text(self.i18n.tr(key)).changed() {
+                    self.set(&id, name, "float", py_float(t as f32));
+                }
+            }
+        });
+        if depth > 8 {
+            return;
+        }
+        for (group, glyph, key) in [
+            ("single-actions", icon::NUMBER_CIRCLE_ONE, "edit-single"),
+            ("double-actions", icon::NUMBER_CIRCLE_TWO, "edit-double"),
+            ("long-actions", icon::HAND_TAP, "edit-long"),
         ] {
             ui.label(RichText::new(format!("{glyph}  {}", self.i18n.tr(key))).strong());
             ui.indent((group, &id), |ui| {

@@ -191,6 +191,14 @@ enum Node {
         threshold: Duration,
         exclusive: bool,
     },
+    /// Single, double and long presses timed together (see [`PatternPhase`]).
+    PressPattern {
+        single: Vec<NodeId>,
+        double: Vec<NodeId>,
+        long: Vec<NodeId>,
+        long_threshold: Duration,
+        double_window: Duration,
+    },
     /// Hat direction (`None` = center) -> actions run as a button while the hat points exactly there.
     HatButtons(Vec<(Option<u16>, Vec<NodeId>)>),
     /// Writes to a logical device input, which then runs its own bindings.
@@ -393,6 +401,27 @@ enum TapPhase {
     SecondTimed,
 }
 
+/// Press-pattern states: `Down` = first press held (long timer running if there is a long
+/// lane), `Long` = long lane held, `Gap` = released early, waiting for a second press,
+/// `Second` = double lane held.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum PatternPhase {
+    #[default]
+    Idle,
+    Down,
+    Long,
+    Gap,
+    Second,
+}
+
+#[derive(Debug, Default)]
+struct PatternState {
+    phase: PatternPhase,
+    timer: Option<u64>,
+    /// The first press, which a single pulse replays.
+    press: Option<Source>,
+}
+
 #[derive(Debug, Default)]
 struct TapState {
     phase: TapPhase,
@@ -426,6 +455,7 @@ enum TimerKind {
     MacroStep(NodeId),
     TapTimeout(NodeId),
     TempoTimeout(NodeId),
+    PatternTimeout(NodeId),
     ToggleTimeout(NodeId),
     PulseRelease {
         nodes: Vec<NodeId>,
@@ -510,6 +540,7 @@ enum ReleaseAction {
     DelayRelease(NodeId),
     StopMacro(NodeId),
     TapRelease(NodeId),
+    PatternRelease(NodeId),
     ReleaseKeys(NodeId),
     StopListening(NodeId),
     /// A repeat stops.
@@ -693,6 +724,7 @@ pub struct Engine {
     toggles: HashMap<NodeId, ToggleState>,
     macros: HashMap<NodeId, MacroRun>,
     taps: HashMap<NodeId, TapState>,
+    patterns: HashMap<NodeId, PatternState>,
     chains: HashMap<NodeId, ChainState>,
     /// Logical axes moved by speed (relative map-to-logical-device).
     logical_relative: HashMap<InputKey, RelativeAxis>,
@@ -858,6 +890,7 @@ impl Engine {
             toggles: HashMap::default(),
             macros: HashMap::default(),
             taps: HashMap::default(),
+            patterns: HashMap::default(),
             chains: HashMap::default(),
             hat_buttons: HashMap::default(),
             deltas: HashMap::default(),
@@ -1817,6 +1850,7 @@ impl Engine {
                 TimerKind::MacroStep(node) => self.macro_advance(node, now, out),
                 TimerKind::TapTimeout(node) => self.tap_timeout(node, now, out),
                 TimerKind::TempoTimeout(node) => self.tempo_timeout(node, now, out),
+                TimerKind::PatternTimeout(node) => self.pattern_timeout(node, now, out),
                 TimerKind::ToggleTimeout(node) => {
                     let state = self.toggles.entry(node).or_default();
                     state.timer = None;
@@ -2437,6 +2471,7 @@ impl Engine {
             }
             Node::Tempo { .. } => self.tempo_event(node, src, *value, now, out),
             Node::DoubleTap { .. } => self.tap_event(node, src, *value, now, out),
+            Node::PressPattern { .. } => self.pattern_event(node, src, *value, now, out),
             Node::Chain {
                 ref chains,
                 timeout,
@@ -3180,6 +3215,16 @@ impl Engine {
                     for i in held {
                         self.process_release(&hat_button_key(node, i), false, now, out);
                     }
+                }
+                ReleaseAction::PatternRelease(node) => {
+                    // The release ends the lane the press started, in the press's mode; a
+                    // second call for the same release finds the pattern idle or waiting.
+                    let src = Source {
+                        key: key.clone(),
+                        mode: entry.mode.clone(),
+                        no_auto_release: false,
+                    };
+                    self.pattern_event(node, &src, Value::Button(false), now, out);
                 }
                 ReleaseAction::TapRelease(node) => {
                     // Fallback when the release went elsewhere: only states that accept a press are valid.
