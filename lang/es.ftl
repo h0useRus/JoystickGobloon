@@ -1370,3 +1370,5 @@ lane-add-range = Añadir un rango
 lane-add-range-hat = Añadir direcciones
 lane-card-fold = Contraer
 lane-card-unfold = Expandir
+lane-fold-all = Contraer todas las tarjetas
+lane-unfold-all = Expandir todas las tarjetas

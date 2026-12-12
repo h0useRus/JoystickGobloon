@@ -577,6 +577,15 @@ fn every_binding_classifies() {
                     LaneView::Lanes { .. } => lanes += 1,
                     LaneView::Custom => custom += 1,
                 }
+                // What the editor offers to fit does fit afterwards.
+                if gob_core::lanes::can_fit(&p, &c.root_action) {
+                    let mut fitted = p.clone();
+                    assert!(fitted.fit_lanes(&c.root_action));
+                    assert!(matches!(
+                        classify(&fitted, &c.root_action, shape),
+                        LaneView::Lanes { .. }
+                    ));
+                }
             }
         }
         assert!(lanes + custom > 0 || p.inputs.is_empty());

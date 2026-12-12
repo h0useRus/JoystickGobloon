@@ -1355,3 +1355,5 @@ lane-add-range = 添加区间
 lane-add-range-hat = 添加方向
 lane-card-fold = 折叠
 lane-card-unfold = 展开
+lane-fold-all = 折叠所有卡片
+lane-unfold-all = 展开所有卡片

@@ -1370,3 +1370,5 @@ lane-add-range = Bereich hinzufügen
 lane-add-range-hat = Richtungen hinzufügen
 lane-card-fold = Einklappen
 lane-card-unfold = Ausklappen
+lane-fold-all = Alle Karten einklappen
+lane-unfold-all = Alle Karten ausklappen

@@ -1370,3 +1370,5 @@ lane-add-range = Ajouter une plage
 lane-add-range-hat = Ajouter des directions
 lane-card-fold = Replier
 lane-card-unfold = Déplier
+lane-fold-all = Replier toutes les cartes
+lane-unfold-all = Déplier toutes les cartes

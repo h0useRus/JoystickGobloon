@@ -1355,3 +1355,5 @@ lane-add-range = 범위 추가
 lane-add-range-hat = 방향 추가
 lane-card-fold = 접기
 lane-card-unfold = 펼치기
+lane-fold-all = 모든 카드 접기
+lane-unfold-all = 모든 카드 펼치기

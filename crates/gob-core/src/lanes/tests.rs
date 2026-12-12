@@ -243,3 +243,78 @@ fn clearing_an_axis_lane_removes_all_its_actions() {
     p.clear_lane(&root, Lane::Value);
     assert!(p.action(&root).unwrap().children("actions").is_empty());
 }
+
+#[test]
+fn a_tempo_on_press_fits_lanes() {
+    let mut p = Profile::default();
+    let root = p.bind(DEV, "button", "1", "Default");
+    let note = p
+        .add_child(&root, "actions", Action::new(&NewAction::Description))
+        .unwrap();
+    let tempo = p
+        .add_child(&root, "actions", Action::new(&NewAction::Tempo))
+        .unwrap();
+    p.action_mut(&tempo)
+        .unwrap()
+        .set("activate-on", "string", "press");
+    let short = p.add_child(&tempo, "short-actions", vjoy(1)).unwrap();
+    let long = p.add_child(&tempo, "long-actions", vjoy(2)).unwrap();
+    assert!(matches!(
+        classify(&p, &root, Shape::Button),
+        LaneView::Custom
+    ));
+    assert!(can_fit(&p, &root));
+    assert!(p.fit_lanes(&root));
+    let view = classify(&p, &root, Shape::Button);
+    let ids = |lane| -> Vec<String> {
+        view.lane(lane)
+            .unwrap()
+            .items
+            .iter()
+            .map(|(_, id)| id.clone())
+            .collect()
+    };
+    // The description (no activation of its own) sits in While held too, before them.
+    assert_eq!(ids(Lane::Held), [note.clone(), short]);
+    assert_eq!(ids(Lane::Long), [long]);
+    assert!(ids(Lane::Short).is_empty());
+    let order = p.action(&root).unwrap().children("actions");
+    assert_eq!(order[0], note, "the rest keeps its place");
+    assert!(!can_fit(&p, &root), "nothing left to fit");
+}
+
+#[test]
+fn a_tempo_on_press_without_long_actions_goes() {
+    let mut p = Profile::default();
+    let root = p.bind(DEV, "button", "1", "Default");
+    let tempo = p
+        .add_child(&root, "actions", Action::new(&NewAction::Tempo))
+        .unwrap();
+    p.action_mut(&tempo)
+        .unwrap()
+        .set("activate-on", "string", "press");
+    p.add_child(&tempo, "short-actions", vjoy(1));
+    assert!(p.fit_lanes(&root));
+    assert!(p.action(&tempo).is_none(), "the empty tempo is gone");
+    assert_eq!(p.action(&root).unwrap().children("actions").len(), 1);
+}
+
+#[test]
+fn the_fitted_view_matches_the_rewrite_and_changes_nothing() {
+    let mut p = Profile::default();
+    let root = p.bind(DEV, "button", "1", "Default");
+    p.add_child(&root, "actions", Action::new(&NewAction::Description));
+    let tempo = p
+        .add_child(&root, "actions", Action::new(&NewAction::Tempo))
+        .unwrap();
+    p.action_mut(&tempo)
+        .unwrap()
+        .set("activate-on", "string", "press");
+    p.add_child(&tempo, "short-actions", vjoy(1));
+    p.add_child(&tempo, "long-actions", vjoy(2));
+    let before = p.clone();
+    let view = fitted_view(&p, &root, Shape::Button).expect("fits");
+    assert_eq!(p, before, "the profile is left alone");
+    p.fit_lanes(&root);
+    assert_eq!(view, classify(&p, &root, Shape::Button));
+}

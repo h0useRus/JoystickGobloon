@@ -239,6 +239,8 @@ pub enum Op {
     },
     /// After an action was removed from a lane: turns the timer back or drops it when empty.
     TidyLanes(String),
+    /// Rewrites `root`'s actions so they fit lanes, doing the same ([`Profile::fit_lanes`]).
+    FitLanes(String),
     Unset {
         action: String,
         name: String,
@@ -686,6 +688,9 @@ pub fn apply(p: &mut Profile, op: Op) {
             if let Some(items) = classify(p, &root, Shape::Button).lane(from).cloned() {
                 p.move_to_lane(&root, &items, index, to);
             }
+        }
+        Op::FitLanes(root) => {
+            p.fit_lanes(&root);
         }
         Op::TidyLanes(root) => p.tidy_lanes(&root),
         Op::Unset { action, name } => {

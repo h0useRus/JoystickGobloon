@@ -1370,3 +1370,5 @@ lane-add-range = Add a range
 lane-add-range-hat = Add directions
 lane-card-fold = Fold
 lane-card-unfold = Unfold
+lane-fold-all = Fold all cards
+lane-unfold-all = Unfold all cards

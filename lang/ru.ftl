@@ -1379,3 +1379,5 @@ lane-add-range = Добавить диапазон
 lane-add-range-hat = Добавить направления
 lane-card-fold = Свернуть
 lane-card-unfold = Развернуть
+lane-fold-all = Свернуть все карточки
+lane-unfold-all = Развернуть все карточки

@@ -15,7 +15,7 @@
 use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, Color32, RichText, Sense};
-use gob_core::lanes::{Lane, LaneItems, LaneView, Shape, Timed, classify};
+use gob_core::lanes::{Lane, LaneItems, LaneView, Shape, Timed, classify, fitted_view};
 use gob_core::{Action, ActionKind, InputType, NewAction};
 
 use crate::action_editor::{AddKind, Editor, LaneCard, Op, kind_name};
@@ -114,8 +114,25 @@ impl LanesState {
             Place::Inherited { root, .. } => Some(*root),
             Place::Unbound { .. } => None,
         };
+        // Some lists are lanes once rewritten, doing the same (a short / long press on press):
+        // shown as those lanes, and rewritten with the first edit (`fit` below).
+        let start = editor.ops.len();
+        let mut fit = None;
         let view = match root {
-            Some(root) => classify(editor.profile, root, shown.shape),
+            Some(root) => match classify(editor.profile, root, shown.shape) {
+                LaneView::Custom => match fitted_view(editor.profile, root, shown.shape) {
+                    Some(view) => {
+                        // Inherited lanes are read-only: taking them copies the list, the
+                        // parent mode's own is left as it is.
+                        if !matches!(place, Place::Inherited { .. }) {
+                            fit = Some(root);
+                        }
+                        view
+                    }
+                    None => LaneView::Custom,
+                },
+                view => view,
+            },
             None => empty_view(shown.shape),
         };
         let LaneView::Lanes { timed, lanes, .. } = &view else {
@@ -201,6 +218,12 @@ impl LanesState {
             }
         }
         self.confirm_dialog(ui.ctx(), editor);
+        // Edits of rewritten lanes apply to the rewrite, done first (one undo step with them).
+        if let Some(root) = fit
+            && editor.ops.len() > start
+        {
+            editor.ops.insert(start, Op::FitLanes(root.to_string()));
+        }
         true
     }
 
@@ -399,6 +422,15 @@ impl LanesState {
                         root, input, lane, ..
                     } => {
                         self.opened.remove(&(input, lane));
+                        // The dialog may be drawn by another input's lanes: a list shown
+                        // rewritten is rewritten here too, so the lane cleared is the one seen.
+                        if matches!(
+                            classify(editor.profile, &root, Shape::Button),
+                            LaneView::Custom
+                        ) && fitted_view(editor.profile, &root, Shape::Button).is_some()
+                        {
+                            editor.ops.push(Op::FitLanes(root.clone()));
+                        }
                         editor.ops.push(Op::ClearLane { root, lane });
                     }
                     Confirm::Ranges { remove, .. } => editor.ops.extend(remove),
@@ -780,7 +812,11 @@ fn card(
             ui.set_width(ui.available_width());
             // Folded cards show only their head; kept per action across restarts.
             let fold_id = egui::Id::unique(("lane-card-folded", id));
-            let mut folded = ui.data_mut(|d| *d.get_persisted_mut_or(fold_id, false));
+            let all = folds(ui.ctx());
+            let mut folded = ui
+                .data_mut(|d| d.get_persisted::<(u32, bool)>(fold_id))
+                .filter(|(epoch, _)| *epoch == all.0)
+                .map_or(all.1, |(_, f)| f);
             let summary = crate::devices_view::chip_text(i18n, action, shown.vjoy_names);
             let detail = summary.split_once(": ").map(|(_, d)| d.to_string());
             let title = action
@@ -807,7 +843,7 @@ fn card(
                         };
                         if style::icon_button(ui, true, glyph, &i18n.tr(tip)).clicked() {
                             folded = !folded;
-                            ui.data_mut(|d| d.insert_persisted(fold_id, folded));
+                            ui.data_mut(|d| d.insert_persisted(fold_id, (all.0, folded)));
                         }
                         tag(ui, i18n, action);
                         let title = egui::Label::new(RichText::new(title).strong()).truncate();
@@ -860,6 +896,27 @@ fn card(
             }
             editor.card_body(ui, action, 0);
         });
+}
+
+/// Where "Fold all" / "Unfold all" keep their last choice: (epoch, folded). A card's own
+/// choice counts only when made in the current epoch.
+fn folds(ctx: &egui::Context) -> (u32, bool) {
+    ctx.data_mut(|d| *d.get_persisted_mut_or(egui::Id::unique("lane-cards-folded"), (0, false)))
+}
+
+/// "Fold all" and "Unfold all": every card of the lane editor, also of other inputs.
+pub fn fold_all_buttons(ui: &mut egui::Ui, i18n: &gob_i18n::I18n) {
+    let (epoch, _) = folds(ui.ctx());
+    for (glyph, key, fold) in [
+        (icon::ARROWS_OUT_LINE_VERTICAL, "lane-unfold-all", false),
+        (icon::ARROWS_IN_LINE_VERTICAL, "lane-fold-all", true),
+    ] {
+        if style::icon_button(ui, true, glyph, &i18n.tr(key)).clicked() {
+            ui.data_mut(|d| {
+                d.insert_persisted(egui::Id::unique("lane-cards-folded"), (epoch + 1, fold))
+            });
+        }
+    }
 }
 
 /// Move up and down within the lane, to another lane, and remove.
@@ -1111,6 +1168,7 @@ mod tests {
                         },
                         Kind::Unbound => Place::Unbound { bind: bind_op() },
                     };
+                    ui.horizontal(|ui| super::fold_all_buttons(ui, &i18n));
                     for n in 1..s.draws {
                         ui.push_id(n, |ui| {
                             s.lanes.show(ui, &mut editor, &shown, place.clone());
@@ -1306,6 +1364,63 @@ mod tests {
         assert!(
             (middle - tag.center().y).abs() <= 2.0,
             "lines {title:?} {below:?} not centred on the tag {tag:?}"
+        );
+    }
+
+    #[test]
+    fn fold_all_and_unfold_all_reach_every_card() {
+        let mut p = Profile::default();
+        let root = p.bind(DEV, "axis", "1", "Default");
+        p.add_child(&root, "actions", Action::new(&NewAction::ResponseCurve));
+        let mut h = harness_shaped(p, root, Kind::Own, Shape::Value);
+        h.get_by_label("Symmetric");
+        h.get_by_label(crate::style::icon::ARROWS_IN_LINE_VERTICAL)
+            .click();
+        h.run_steps(2);
+        assert!(h.query_by_label("Symmetric").is_none(), "all folded");
+        h.get_by_label(crate::style::icon::CARET_RIGHT).click();
+        h.run_steps(2);
+        h.get_by_label("Symmetric");
+        h.get_by_label(crate::style::icon::ARROWS_IN_LINE_VERTICAL)
+            .click();
+        h.run_steps(2);
+        assert!(h.query_by_label("Symmetric").is_none(), "folded again");
+        h.get_by_label(crate::style::icon::ARROWS_OUT_LINE_VERTICAL)
+            .click();
+        h.run_steps(2);
+        h.get_by_label("Symmetric");
+    }
+
+    #[test]
+    fn a_tempo_on_press_shows_as_lanes_until_edited() {
+        let (mut p, root) = button_with(&[]);
+        let tempo = p
+            .add_child(&root, "actions", Action::new(&NewAction::Tempo))
+            .unwrap();
+        p.action_mut(&tempo)
+            .unwrap()
+            .set("activate-on", "string", "press");
+        p.add_child(&tempo, "short-actions", vjoy(1));
+        let mut h = harness(p, root.clone(), Kind::Own);
+        assert_eq!(h.state().fits, Some(true), "shown as lanes");
+        h.get_by_label_contains("Add to While held");
+        assert!(h.state().ops.is_empty(), "drawing rewrites nothing");
+        h.get_by_label("Release").click();
+        h.run_steps(2);
+        h.get_by_label_contains("Add to Release");
+        assert!(
+            h.state().ops.is_empty(),
+            "opening a moment rewrites nothing"
+        );
+        // Removing the card: the rewrite first, then the edit.
+        h.get_by_label(crate::style::icon::X).click();
+        h.run_steps(2);
+        assert!(
+            matches!(
+                h.state().ops.as_slice(),
+                [Op::FitLanes(r), Op::Remove { .. }] if *r == root
+            ),
+            "rewritten with the first edit"
         );
     }
 

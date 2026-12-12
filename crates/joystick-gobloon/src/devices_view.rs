@@ -1720,6 +1720,11 @@ impl DevicesView {
                 if tab.live.is_some() {
                     live_widget(ui, tab.live, key);
                 }
+                if self.lanes.is_some() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        crate::lanes_view::fold_all_buttons(ui, i18n);
+                    });
+                }
             });
         }
         ui.add_space(4.0);
