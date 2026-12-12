@@ -122,7 +122,11 @@ impl LanesState {
             Some(root) => match classify(editor.profile, root, shown.shape) {
                 LaneView::Custom => match fitted_view(editor.profile, root, shown.shape) {
                     Some(view) => {
-                        fit = Some(root);
+                        // Inherited lanes are read-only: taking them copies the list, the
+                        // parent mode's own is left as it is.
+                        if !matches!(place, Place::Inherited { .. }) {
+                            fit = Some(root);
+                        }
                         view
                     }
                     None => LaneView::Custom,
@@ -418,6 +422,15 @@ impl LanesState {
                         root, input, lane, ..
                     } => {
                         self.opened.remove(&(input, lane));
+                        // The dialog may be drawn by another input's lanes: a list shown
+                        // rewritten is rewritten here too, so the lane cleared is the one seen.
+                        if matches!(
+                            classify(editor.profile, &root, Shape::Button),
+                            LaneView::Custom
+                        ) && fitted_view(editor.profile, &root, Shape::Button).is_some()
+                        {
+                            editor.ops.push(Op::FitLanes(root.clone()));
+                        }
                         editor.ops.push(Op::ClearLane { root, lane });
                     }
                     Confirm::Ranges { remove, .. } => editor.ops.extend(remove),

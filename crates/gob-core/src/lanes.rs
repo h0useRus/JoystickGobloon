@@ -327,7 +327,13 @@ fn press_tempo(profile: &Profile, root: &str) -> Option<String> {
             ActivationMode::Both | ActivationMode::Disallowed
         )
         && references(profile, &tempo.id) == 1
-        && plain_items("short-actions");
+        && plain_items("short-actions")
+        // A timer among the short actions would be a second one on the input: no lanes.
+        && tempo
+            .children("short-actions")
+            .iter()
+            .filter_map(|c| profile.action(c))
+            .all(|a| Timed::of(&a.kind).is_none());
     fits.then(|| tempo.id.clone())
 }
 
