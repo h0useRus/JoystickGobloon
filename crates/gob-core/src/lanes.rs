@@ -302,6 +302,40 @@ fn references(profile: &Profile, id: &str) -> usize {
             .sum::<usize>()
 }
 
+/// The one timer of `root` that keeps a button's actions out of lanes only by how it is set
+/// up, and can be rewritten to fit them doing the same: a tempo on press (Gremlin's "activate
+/// on press") runs its short actions at once and holds them until release, which is what While
+/// held does. Returns its id.
+fn press_tempo(profile: &Profile, root: &str) -> Option<String> {
+    let mut timers = profile
+        .action(root)?
+        .children("actions")
+        .into_iter()
+        .filter_map(|c| profile.action(&c))
+        .filter(|a| Timed::of(&a.kind).is_some());
+    let tempo = timers.next()?;
+    let plain_items = |g: &str| {
+        tempo
+            .group(g)
+            .is_none_or(|items| items.iter().all(|i| matches!(i, Item::ActionRef(_))))
+    };
+    let fits = timers.next().is_none()
+        && Timed::of(&tempo.kind) == Some(Timed::Tempo)
+        && tempo.str("activate-on") == Some("press")
+        && matches!(
+            tempo.activation_mode(),
+            ActivationMode::Both | ActivationMode::Disallowed
+        )
+        && references(profile, &tempo.id) == 1
+        && plain_items("short-actions");
+    fits.then(|| tempo.id.clone())
+}
+
+/// Whether [`Profile::fit_lanes`] would turn `root`'s list into lanes.
+pub fn can_fit(profile: &Profile, root: &str) -> bool {
+    press_tempo(profile, root).is_some()
+}
+
 fn basic_lane(act: ActivationMode) -> Lane {
     match act {
         ActivationMode::Press => Lane::Press,
@@ -532,6 +566,31 @@ impl Profile {
             }
         }
         self.tidy_lanes(root);
+    }
+
+    /// Rewrites `root`'s actions to fit lanes, doing the same: a tempo on press gives its short
+    /// actions to the input itself (While held, or their own Press / Release) and becomes a
+    /// tempo on release with only its long actions, or goes when it has none. False when
+    /// nothing fits ([`can_fit`]).
+    pub fn fit_lanes(&mut self, root: &str) -> bool {
+        let Some(id) = press_tempo(self, root) else {
+            return false;
+        };
+        let Some(tempo) = self.action_mut(&id) else {
+            return false;
+        };
+        let short = std::mem::take(tempo.group_mut("short-actions"));
+        tempo.set("activate-on", "string", "release");
+        if let Some(r) = self.action_mut(root) {
+            let items = r.group_mut("actions");
+            let at = items
+                .iter()
+                .position(|i| matches!(i, Item::ActionRef(c) if *c == id))
+                .unwrap_or(items.len());
+            items.splice(at..at, short);
+        }
+        self.tidy_lanes(root);
+        true
     }
 
     /// After lane actions were removed: a press pattern without long actions becomes a
