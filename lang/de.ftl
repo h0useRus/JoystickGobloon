@@ -1372,6 +1372,3 @@ lane-card-fold = Einklappen
 lane-card-unfold = Ausklappen
 lane-fold-all = Alle Karten einklappen
 lane-unfold-all = Alle Karten ausklappen
-lane-fit = In Spuren aufteilen
-lane-fit-text = Diese Aktionen lassen sich als Spuren zeigen, ohne zu ändern, was sie tun.
-lane-fit-tip = Seine Aktionen für kurzes Drücken starten sofort und bleiben an, solange die Taste gedrückt ist, wie bei „Solange gehalten“: sie wandern dorthin, die Aktionen für langes Drücken bleiben in „Lang drücken“.

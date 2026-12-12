@@ -1372,6 +1372,3 @@ lane-card-fold = Replier
 lane-card-unfold = Déplier
 lane-fold-all = Replier toutes les cartes
 lane-unfold-all = Déplier toutes les cartes
-lane-fit = Répartir en voies
-lane-fit-text = Ces actions peuvent être affichées en voies sans changer ce qu’elles font.
-lane-fit-tip = Ses actions d’appui court démarrent tout de suite et restent actives tant que le bouton est enfoncé, comme « Tant que maintenu » : elles y passent, celles d’appui long restent dans « Appui long ».

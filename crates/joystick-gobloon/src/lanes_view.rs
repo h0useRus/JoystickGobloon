@@ -15,7 +15,7 @@
 use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, Color32, RichText, Sense};
-use gob_core::lanes::{Lane, LaneItems, LaneView, Shape, Timed, can_fit, classify};
+use gob_core::lanes::{Lane, LaneItems, LaneView, Shape, Timed, classify, fitted_view};
 use gob_core::{Action, ActionKind, InputType, NewAction};
 
 use crate::action_editor::{AddKind, Editor, LaneCard, Op, kind_name};
@@ -114,38 +114,26 @@ impl LanesState {
             Place::Inherited { root, .. } => Some(*root),
             Place::Unbound { .. } => None,
         };
+        // Some lists are lanes once rewritten, doing the same (a short / long press on press):
+        // shown as those lanes, and rewritten with the first edit (`fit` below).
+        let start = editor.ops.len();
+        let mut fit = None;
         let view = match root {
-            Some(root) => classify(editor.profile, root, shown.shape),
+            Some(root) => match classify(editor.profile, root, shown.shape) {
+                LaneView::Custom => match fitted_view(editor.profile, root, shown.shape) {
+                    Some(view) => {
+                        fit = Some(root);
+                        view
+                    }
+                    None => LaneView::Custom,
+                },
+                view => view,
+            },
             None => empty_view(shown.shape),
         };
         let LaneView::Lanes { timed, lanes, .. } = &view else {
-            // Some lists turn into lanes without changing what they do: offered.
-            let fit = match (&place, root) {
-                (Place::Own { .. }, Some(root)) if can_fit(editor.profile, root) => Some(root),
-                _ => None,
-            };
-            match fit {
-                Some(root) => section(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(icon::INFO).size(style::ICON_SIZE).weak());
-                        ui.label(i18n.tr("lane-fit-text"));
-                        let text = format!("{}  {}", icon::ROWS, i18n.tr("lane-fit"));
-                        if ui
-                            .button(text)
-                            .on_hover_text(i18n.tr("lane-fit-tip"))
-                            .clicked()
-                        {
-                            editor.ops.push(Op::FitLanes(root.to_string()));
-                        }
-                    });
-                }),
-                None => {
-                    ui.label(
-                        RichText::new(format!("{}  {}", icon::INFO, i18n.tr("lane-custom"))).weak(),
-                    )
-                    .on_hover_text(i18n.tr("lane-custom-tip"));
-                }
-            }
+            ui.label(RichText::new(format!("{}  {}", icon::INFO, i18n.tr("lane-custom"))).weak())
+                .on_hover_text(i18n.tr("lane-custom-tip"));
             return false;
         };
         let (locked, color) = match &place {
@@ -226,6 +214,12 @@ impl LanesState {
             }
         }
         self.confirm_dialog(ui.ctx(), editor);
+        // Edits of rewritten lanes apply to the rewrite, done first (one undo step with them).
+        if let Some(root) = fit
+            && editor.ops.len() > start
+        {
+            editor.ops.insert(start, Op::FitLanes(root.to_string()));
+        }
         true
     }
 
@@ -1385,7 +1379,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tempo_on_press_is_offered_to_fit() {
+    fn a_tempo_on_press_shows_as_lanes_until_edited() {
         let (mut p, root) = button_with(&[]);
         let tempo = p
             .add_child(&root, "actions", Action::new(&NewAction::Tempo))
@@ -1395,12 +1389,25 @@ mod tests {
             .set("activate-on", "string", "press");
         p.add_child(&tempo, "short-actions", vjoy(1));
         let mut h = harness(p, root.clone(), Kind::Own);
-        assert_eq!(h.state().fits, Some(false));
-        h.get_by_label_contains("Fit to lanes").click();
+        assert_eq!(h.state().fits, Some(true), "shown as lanes");
+        h.get_by_label_contains("Add to While held");
+        assert!(h.state().ops.is_empty(), "drawing rewrites nothing");
+        h.get_by_label("Release").click();
+        h.run_steps(2);
+        h.get_by_label_contains("Add to Release");
+        assert!(
+            h.state().ops.is_empty(),
+            "opening a moment rewrites nothing"
+        );
+        // Removing the card: the rewrite first, then the edit.
+        h.get_by_label(crate::style::icon::X).click();
         h.run_steps(2);
         assert!(
-            matches!(h.state().ops.as_slice(), [Op::FitLanes(r)] if *r == root),
-            "asks to fit"
+            matches!(
+                h.state().ops.as_slice(),
+                [Op::FitLanes(r), Op::Remove { .. }] if *r == root
+            ),
+            "rewritten with the first edit"
         );
     }
 

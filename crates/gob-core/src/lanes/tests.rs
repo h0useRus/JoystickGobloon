@@ -298,3 +298,23 @@ fn a_tempo_on_press_without_long_actions_goes() {
     assert!(p.action(&tempo).is_none(), "the empty tempo is gone");
     assert_eq!(p.action(&root).unwrap().children("actions").len(), 1);
 }
+
+#[test]
+fn the_fitted_view_matches_the_rewrite_and_changes_nothing() {
+    let mut p = Profile::default();
+    let root = p.bind(DEV, "button", "1", "Default");
+    p.add_child(&root, "actions", Action::new(&NewAction::Description));
+    let tempo = p
+        .add_child(&root, "actions", Action::new(&NewAction::Tempo))
+        .unwrap();
+    p.action_mut(&tempo)
+        .unwrap()
+        .set("activate-on", "string", "press");
+    p.add_child(&tempo, "short-actions", vjoy(1));
+    p.add_child(&tempo, "long-actions", vjoy(2));
+    let before = p.clone();
+    let view = fitted_view(&p, &root, Shape::Button).expect("fits");
+    assert_eq!(p, before, "the profile is left alone");
+    p.fit_lanes(&root);
+    assert_eq!(view, classify(&p, &root, Shape::Button));
+}

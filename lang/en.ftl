@@ -1372,6 +1372,3 @@ lane-card-fold = Fold
 lane-card-unfold = Unfold
 lane-fold-all = Fold all cards
 lane-unfold-all = Unfold all cards
-lane-fit = Fit to lanes
-lane-fit-text = These actions can be shown as lanes without changing what they do.
-lane-fit-tip = Its short press actions start at once and stay on while the button is down, which is what While held does: they move there, and the long press actions stay in Long press.

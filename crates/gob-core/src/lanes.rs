@@ -336,6 +336,32 @@ pub fn can_fit(profile: &Profile, root: &str) -> bool {
     press_tempo(profile, root).is_some()
 }
 
+/// The lanes `root` will have once [`Profile::fit_lanes`] rewrote it, without changing the
+/// profile: worked out on a copy of only `root`'s binding and actions. The lanes' parents,
+/// groups and indices are the ones the rewrite gives, so edits made on them apply after it.
+/// `None` when nothing fits.
+pub fn fitted_view(profile: &Profile, root: &str, shape: Shape) -> Option<LaneView> {
+    if shape != Shape::Button || !can_fit(profile, root) {
+        return None;
+    }
+    let mut binding = profile
+        .inputs
+        .iter()
+        .find(|b| b.configs.iter().any(|c| c.root_action == root))?
+        .clone();
+    binding.configs.retain(|c| c.root_action == root);
+    let mut copy = Profile {
+        inputs: vec![binding],
+        library: profile.subtree(&[root.to_string()]),
+        ..Profile::default()
+    };
+    copy.fit_lanes(root);
+    match classify(&copy, root, shape) {
+        LaneView::Custom => None,
+        view => Some(view),
+    }
+}
+
 fn basic_lane(act: ActivationMode) -> Lane {
     match act {
         ActivationMode::Press => Lane::Press,
