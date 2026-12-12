@@ -1660,8 +1660,9 @@ impl Editor<'_> {
         let name = |m: SendMode| i18n.tr(&format!("send-{}", m.name()));
         let mut picked = None;
         if let Some(card) = self.lane {
-            // One icon per mode; those that do not fit the lane are off, saying where they do.
-            ui.horizontal(|ui| {
+            // One chip per mode; those that do not fit the lane are off, saying where they do.
+            // They wrap, so a narrow card does not grow past its lane.
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(icon::PAPER_PLANE_TILT).size(style::ICON_SIZE))
                     .on_hover_text(&tip);
                 let color = style::accent(ui);
