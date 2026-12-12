@@ -81,6 +81,10 @@ fn timed_lanes_make_tempo_double_tap_and_pattern() {
     assert_eq!(timed(&p, &root), Some(Timed::Tempo));
     p.add_to_lane(&root, Lane::Long, vjoy(2)).unwrap();
     assert_eq!(timed(&p, &root), Some(Timed::Tempo));
+    assert!(
+        view(&p, &root).lane(Lane::Double).is_some(),
+        "a tempo still shows the double lane, empty"
+    );
     p.add_to_lane(&root, Lane::Double, vjoy(3)).unwrap();
     assert_eq!(timed(&p, &root), Some(Timed::Pattern));
     assert!(

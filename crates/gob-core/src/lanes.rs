@@ -239,6 +239,16 @@ pub fn classify(profile: &Profile, root: &str, shape: Shape) -> LaneView {
         match &timed {
             Some((id, t)) => {
                 let Some(group) = t.group(lane) else {
+                    // Single takes short presses in a press pattern; any other lane the timer
+                    // lacks is there, empty: adding to it turns the timer into a press pattern.
+                    if !(*t == Timed::Pattern && lane == Lane::Short) {
+                        lanes.push(LaneItems {
+                            lane,
+                            parent: String::new(),
+                            group: "",
+                            items: Vec::new(),
+                        });
+                    }
                     continue;
                 };
                 let a = profile.action(id).expect("timer found above");

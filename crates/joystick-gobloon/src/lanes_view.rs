@@ -675,7 +675,10 @@ fn lane(
             ui.label(RichText::new(&name).strong().color(color));
             let explain = i18n.tr(&format!("lane-{}-tip", items.lane.name()));
             ui.label(RichText::new(explain).small().weak());
-            if let Some((id, t)) = timer.filter(|_| items.lane.is_timed()) {
+            // Only a lane the timer holds shares its time (an empty lane it lacks has none yet).
+            if let Some((id, t)) =
+                timer.filter(|(id, _)| items.lane.is_timed() && items.parent == *id)
+            {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     timing(ui, editor, id, t, items.lane);
                 });
