@@ -188,6 +188,10 @@ pub struct Settings {
     pub keep_alive_keys: Vec<u16>,
     /// Keep alive brings the window in front at switch-on (the game) forward for each nudge.
     pub keep_alive_front: bool,
+    /// `profile_shortcut_keys` start and stop the current profile (`profile_shortcut`); keys as
+    /// `overlay_keys` stores them.
+    pub profile_shortcut: bool,
+    pub profile_shortcut_keys: Vec<u16>,
     /// Which releases update the program.
     pub update_channel: UpdateChannel,
 }
@@ -472,6 +476,8 @@ impl Default for Settings {
             keep_alive_secs: 60,
             keep_alive_keys: crate::keep_alive::DEFAULT_KEYS.to_vec(),
             keep_alive_front: true,
+            profile_shortcut: false,
+            profile_shortcut_keys: crate::profile_shortcut::DEFAULT_KEYS.to_vec(),
             update_channel: UpdateChannel::Release,
             game_folders: Vec::new(),
             multi_instance: false,
