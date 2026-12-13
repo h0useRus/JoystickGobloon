@@ -226,6 +226,8 @@ fn allowed_table() {
         Err(Why::NeedsHeld)
     );
     assert_eq!(allowed_kind(Lane::Held, "smart-toggle"), Ok(()));
+    assert_eq!(allowed_kind(Lane::Press, "chain"), Err(Why::NeedsHeld));
+    assert_eq!(allowed_kind(Lane::Single, "chain"), Ok(()));
     assert_eq!(allowed_kind(Lane::Held, "tempo"), Err(Why::UseLanes));
     assert_eq!(allowed_kind(Lane::Short, "map-to-keyboard"), Ok(()));
     // Every lane's default send mode is allowed in it.

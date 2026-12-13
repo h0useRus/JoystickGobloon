@@ -26,6 +26,7 @@ const WHEEL_DOWN: u8 = 7;
 
 mod imp {
     use std::collections::HashSet;
+    use std::sync::atomic::{AtomicI32, Ordering};
     use std::sync::{Mutex, OnceLock};
     use std::thread::JoinHandle;
 
@@ -171,6 +172,22 @@ mod imp {
         })
     }
 
+    /// Wheel turned less than a notch so far (signed, in WHEEL_DELTA units of 120).
+    static WHEEL_REST: AtomicI32 = AtomicI32::new(0);
+
+    /// Whole notches a wheel message adds up to: smooth (high resolution) wheels send parts
+    /// of one, kept until they make a notch; turning the other way starts over. At most 10.
+    fn wheel_notches(delta: i16) -> u32 {
+        let mut rest = WHEEL_REST.load(Ordering::Relaxed);
+        if rest != 0 && (rest > 0) != (delta > 0) {
+            rest = 0;
+        }
+        rest += i32::from(delta);
+        let notches = rest / 120;
+        WHEEL_REST.store(rest - notches * 120, Ordering::Relaxed);
+        notches.unsigned_abs().min(10)
+    }
+
     unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code == HC_ACTION as i32 {
             // SAFETY: for WH_MOUSE_LL with HC_ACTION, lparam points to an MSLLHOOKSTRUCT.
@@ -186,8 +203,8 @@ mod imp {
                     if wheel {
                         // A press and its release per notch (WHEEL_DELTA = 120); a fast turn
                         // reports several in one message, smooth wheels less than one.
-                        let delta = ((info.mouseData >> 16) as u16 as i16).unsigned_abs();
-                        for _ in 0..(delta / 120).clamp(1, 10) {
+                        let delta = (info.mouseData >> 16) as u16 as i16;
+                        for _ in 0..wheel_notches(delta) {
                             (state.mouse)(button, true);
                             (state.mouse)(button, false);
                         }
@@ -306,6 +323,18 @@ mod imp {
                 Some((7, true))
             );
             assert_eq!(mouse_button(0x0200, 0), None); // WM_MOUSEMOVE
+        }
+
+        #[test]
+        fn smooth_wheels_add_up_to_notches() {
+            WHEEL_REST.store(0, Ordering::Relaxed);
+            assert_eq!(wheel_notches(240), 2);
+            assert_eq!(wheel_notches(40), 0);
+            assert_eq!(wheel_notches(40), 0);
+            assert_eq!(wheel_notches(40), 1, "three parts make a notch");
+            assert_eq!(wheel_notches(60), 0);
+            assert_eq!(wheel_notches(-60), 0, "the other way starts over");
+            assert_eq!(wheel_notches(-60), 1);
         }
     }
 }

@@ -448,6 +448,11 @@ pub fn allowed_kind(lane: Lane, kind: &str) -> Result<(), Why> {
     if HELD_ONLY.contains(&kind) && !lane.is_held() {
         return Err(Why::NeedsHeld);
     }
+    // A chain has no activation of its own (it needs each press and release): in Press or
+    // Release it would land in While held.
+    if kind == "chain" && matches!(lane, Lane::Press | Lane::Release) {
+        return Err(Why::NeedsHeld);
+    }
     Ok(())
 }
 
@@ -626,7 +631,8 @@ impl Profile {
     }
 
     /// After lane actions were removed: a press pattern without long actions becomes a
-    /// double-tap, one without double actions a tempo, and a timer with no actions goes.
+    /// double-tap, one without double actions a tempo (only while the other lane of the pair
+    /// has actions), and a timer with no actions goes.
     pub fn tidy_lanes(&mut self, root: &str) {
         let Some(timer) = self.timer_of(root) else {
             self.collect_garbage();
@@ -641,11 +647,14 @@ impl Profile {
                 r.group_mut("actions")
                     .retain(|i| !matches!(i, Item::ActionRef(c) if *c == id));
             }
-        } else if t == Timed::Pattern && empty("long-actions") {
+        } else if t == Timed::Pattern && empty("long-actions") && !empty("double-actions") {
             self.replace_timer(root, &id, Timed::DoubleTap);
-        } else if t == Timed::Pattern && empty("double-actions") {
+        } else if t == Timed::Pattern && empty("double-actions") && !empty("long-actions") {
             self.replace_timer(root, &id, Timed::Tempo);
         }
+        // A pattern with only single actions stays one: a double-tap would hold them back for
+        // its window and a tempo would drop them on a long press, where the pattern does not
+        // wait for empty lanes.
         self.collect_garbage();
     }
 

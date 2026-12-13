@@ -236,8 +236,8 @@ branch (16.x) - read it for behavior. Work on ONE crate per session.
 - Settings: TOML text in %APPDATA%\JoystickGobloon\settings.gob (old settings.toml is read once), programs of
   the Applications page in apps.gob next to it. If the exe's folder has its own settings.gob, that folder is
   used instead for settings, apps and the log (joystick-gobloon/src/settings.rs `data_dir`).
-- Messages: technical output (processing results, import/engine warnings, errors) goes to the log file
-  JoystickGobloon.log next to the settings via the `log` crate (English, not i18n; joystick-gobloon/src/logfile.rs).
+- Messages: technical output (processing results, import/engine warnings, errors) goes to the log: one file per
+  run in `logs/` next to the settings (`JoystickGobloon_<date>_<time>.log`, newest 10 kept) via the `log` crate (English, not i18n; joystick-gobloon/src/logfile.rs).
   Only warnings/errors that matter to a general user become dialogs (`JoystickGobloonApp::error` / `alerts`),
   translated; routine info goes to the status bar. No report/diagnostics windows.
   Log levels (Settings > General > Log level: All = debug+, Important = info+, Critical (default) = warn+;

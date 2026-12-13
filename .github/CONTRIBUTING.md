@@ -28,7 +28,8 @@ update channel **Alpha**.
 The two things that help most:
 
 1. **The log.** Settings → General → Log level → **All**, make the problem happen once more, then attach
-   `JoystickGobloon.log`. It is next to the settings: `%APPDATA%\JoystickGobloon` on Windows,
+   the newest file from the `logs` folder (one file per run, named by date and time; the last 10 are kept).
+   That folder is next to the settings: `%APPDATA%\JoystickGobloon` on Windows,
    `~/.config/JoystickGobloon` on Linux, or next to the program for a portable copy.
 2. **The profile** (`.xml`) if the problem is about a profile.
 

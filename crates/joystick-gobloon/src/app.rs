@@ -118,6 +118,7 @@ pub struct JoystickGobloonApp {
     held_back: Option<std::sync::mpsc::Receiver<Vec<Process>>>,
     /// Win+Alt+Z keep alive (Settings > General); `None` if its thread did not start.
     keep_alive: Option<crate::keep_alive::KeepAlive>,
+    profile_shortcut: Option<crate::profile_shortcut::ProfileShortcut>,
     /// Activated with unsaved changes while programs have profiles: ask to save first.
     ask_switch_unsaved: bool,
     /// The program (its Applications entry's path) whose waiting switch the user put off (no
@@ -325,6 +326,10 @@ impl JoystickGobloonApp {
         };
         let activation = Activation::new(input.handle(), cc.egui_ctx.clone());
         let keep_alive = crate::keep_alive::KeepAlive::start(cc.egui_ctx.clone());
+        let profile_shortcut = crate::profile_shortcut::ProfileShortcut::start(
+            activation.clone(),
+            cc.egui_ctx.clone(),
+        );
         let mut app = Self {
             i18n,
             settings,
@@ -358,6 +363,7 @@ impl JoystickGobloonApp {
             overlay: crate::overlay::Overlay::new(),
             activation,
             keep_alive,
+            profile_shortcut,
             was_active: false,
             switching: false,
             switcher: Default::default(),
@@ -2980,6 +2986,16 @@ impl eframe::App for JoystickGobloonApp {
                 self.settings.keep_alive_front,
                 &self.settings.keep_alive_keys,
             );
+        }
+        if let Some(s) = &mut self.profile_shortcut {
+            s.configure(
+                self.settings.profile_shortcut,
+                !crate::key_capture::recording(ctx),
+                &self.settings.profile_shortcut_keys,
+            );
+            if s.take_stopped() {
+                self.status = self.i18n.tr("status-stopped");
+            }
         }
         if let Some(on) = self.keep_alive.as_mut().and_then(|k| k.changed()) {
             self.status = self.i18n.tr(if on {

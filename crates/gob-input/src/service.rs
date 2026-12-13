@@ -434,7 +434,8 @@ fn spawn_scanner<P: crate::platform::Backend>() -> Option<std::sync::mpsc::Recei
                 let at = Instant::now();
                 let attached = platform.attached();
                 let took = at.elapsed();
-                if took > Duration::from_millis(100) {
+                // A scan takes ~200 ms on some PCs every time: only a slow one is worth a line.
+                if took > Duration::from_millis(500) {
                     log::debug!("looking for controllers took {} ms", took.as_millis());
                 }
                 if tx.send(attached).is_err() {

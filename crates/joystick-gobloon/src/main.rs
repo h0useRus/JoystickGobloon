@@ -27,6 +27,7 @@ mod osc_view;
 mod output_marks;
 mod overlay;
 mod platform;
+mod profile_shortcut;
 mod profile_view;
 mod program_switch;
 mod scripts_view;

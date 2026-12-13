@@ -33,4 +33,4 @@ sleep 1
 echo "--- data dir:"
 ls -la "$HOME/.config/JoystickGobloon" 2>&1
 echo "--- log:"
-cat "$HOME/.config/JoystickGobloon/JoystickGobloon.log" 2>&1 | tail -40
+cat "$(ls -1 "$HOME"/.config/JoystickGobloon/logs/JoystickGobloon_*.log 2>/dev/null | tail -1)" 2>&1 | tail -40
