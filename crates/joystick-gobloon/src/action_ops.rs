@@ -95,6 +95,10 @@ fn add_to_lane(p: &mut Profile, root: &str, lane: gob_core::lanes::Lane, action:
     for id in added.iter().skip(before) {
         p.fit_to_lane(id, lane, true);
     }
+    // Nothing added (a link refused, say): a timer just made for it must not stay empty.
+    if added.len() <= before {
+        p.tidy_lanes(root);
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -661,7 +665,6 @@ pub fn apply(p: &mut Profile, op: Op) {
                 new.set("action-label", "string", label);
             }
             let id = new.id.clone();
-            p.library.push(new);
             let Some(a) = p.action_mut(&parent) else {
                 return;
             };
@@ -674,6 +677,7 @@ pub fn apply(p: &mut Profile, op: Op) {
                     n += 1;
                 }
             }
+            p.library.push(new);
             p.fit_to_lane(&id, lane, true);
             p.collect_garbage();
         }
