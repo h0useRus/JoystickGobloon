@@ -101,6 +101,8 @@ fn run(sink: &KeySink, mouse: &MouseSink, stop: &AtomicBool) {
     // Nodes looked at already; keyboards among them stay open in `keyboards`.
     let mut seen = NodeCache::<()>::default();
     let mut down: HashSet<(u16, bool)> = HashSet::new();
+    // Mouse buttons held, by node: another mouse's release must not let go of this one's.
+    let mut buttons: HashSet<(std::path::PathBuf, u8)> = HashSet::new();
     let mut next_scan = Instant::now();
     // SAFETY: `input_event` is plain data; all zeroes is a valid value.
     let mut buf: [super::evdev::Event; 64] = unsafe { std::mem::zeroed() };
@@ -134,7 +136,19 @@ fn run(sink: &KeySink, mouse: &MouseSink, stop: &AtomicBool) {
             loop {
                 let Ok(count) = k.read(&mut buf) else {
                     seen.forget(&k.path);
-                    return false; // unplugged
+                    // Unplugged: the buttons it held are let go, unless another mouse holds them.
+                    let held: Vec<u8> = buttons
+                        .iter()
+                        .filter(|(p, _)| *p == k.path)
+                        .map(|&(_, b)| b)
+                        .collect();
+                    buttons.retain(|(p, _)| *p != k.path);
+                    for b in held {
+                        if !buttons.iter().any(|&(_, h)| h == b) {
+                            mouse(b, false);
+                        }
+                    }
+                    return false;
                 };
                 for e in &buf[..count] {
                     if e.type_ == EV_REL && e.code == REL_WHEEL && e.value != 0 {
@@ -151,7 +165,19 @@ fn run(sink: &KeySink, mouse: &MouseSink, stop: &AtomicBool) {
                         continue;
                     }
                     if let Some(button) = mouse_button(e.code) {
-                        mouse(button, e.value == 1);
+                        let pressed = e.value == 1;
+                        let others = |b: &HashSet<(std::path::PathBuf, u8)>| {
+                            b.iter().any(|(p, h)| *h == button && *p != k.path)
+                        };
+                        let changed = if pressed {
+                            let first = !others(&buttons);
+                            buttons.insert((k.path.clone(), button)) && first
+                        } else {
+                            buttons.remove(&(k.path.clone(), button)) && !others(&buttons)
+                        };
+                        if changed {
+                            mouse(button, pressed);
+                        }
                         continue;
                     }
                     let Some(key) = scan_code(e.code) else {
