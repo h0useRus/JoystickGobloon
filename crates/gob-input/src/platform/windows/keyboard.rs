@@ -38,8 +38,8 @@ mod imp {
     use windows::Win32::Foundation::{HANDLE, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::StationsAndDesktops::{
-        CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, GetUserObjectInformationW,
-        OpenInputDesktop, UOI_NAME,
+        CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, GetThreadDesktop,
+        GetUserObjectInformationW, HDESK, OpenInputDesktop, UOI_NAME,
     };
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -114,28 +114,48 @@ mod imp {
         blocked.mouse_down.clear();
     }
 
-    /// Whether the input is on another desktop than the user's: a secure screen (lock screen,
-    /// Ctrl+Alt+Del, administrator prompt), which a program cannot even open.
-    fn input_elsewhere() -> bool {
-        // SAFETY: the desktop handle is closed below; the name buffer is valid for its size.
+    /// The name of desktop `desktop`, `None` when it cannot be read.
+    ///
+    /// # Safety
+    /// `desktop` must be a valid desktop handle.
+    unsafe fn desktop_name(desktop: HDESK) -> Option<String> {
+        let mut name = [0u16; 256];
+        let size = std::mem::size_of_val(&name) as u32;
+        // SAFETY: the name buffer is valid for `size` bytes.
         unsafe {
-            let Ok(desktop) =
-                OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS)
-            else {
-                return true;
-            };
-            let mut name = [0u16; 64];
-            let size = std::mem::size_of_val(&name) as u32;
-            let read = GetUserObjectInformationW(
+            GetUserObjectInformationW(
                 HANDLE(desktop.0),
                 UOI_NAME,
                 Some(name.as_mut_ptr().cast()),
                 size,
                 None,
-            );
-            let _ = CloseDesktop(desktop);
-            let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
-            read.is_ok() && !String::from_utf16_lossy(&name[..len]).eq_ignore_ascii_case("Default")
+            )
+        }
+        .ok()?;
+        let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+        Some(String::from_utf16_lossy(&name[..len]))
+    }
+
+    /// Whether the input is on another desktop than the one this thread (and its hooks) runs
+    /// on: a secure screen (lock screen, Ctrl+Alt+Del, administrator prompt), which a program
+    /// cannot even open.
+    fn input_elsewhere() -> bool {
+        // SAFETY: the input desktop handle is closed below; the thread's own desktop handle
+        // must not be closed.
+        unsafe {
+            let Ok(input) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS)
+            else {
+                return true;
+            };
+            let input_name = desktop_name(input);
+            let _ = CloseDesktop(input);
+            let own_name = GetThreadDesktop(GetCurrentThreadId())
+                .ok()
+                .and_then(|d| desktop_name(d));
+            match (input_name, own_name) {
+                (Some(input), Some(own)) => !input.eq_ignore_ascii_case(&own),
+                _ => false,
+            }
         }
     }
 
