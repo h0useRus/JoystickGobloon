@@ -307,6 +307,14 @@ side = "right"            # the side its card goes to on the Controller tab (a c
 # glyph = [520, 60]       # where it is drawn when moved out with a line
 # parts = ["up", "right", "down", "left", "push"]   # a hat that clicks</code></pre>
             <p>Between two pictures that fit a controller equally well, the one whose <code>name</code> part names more of it wins, so <code>"Gladiator EVO OT L"</code> beats <code>"Gladiator EVO"</code>. A second view needs its own picture in <code>views/</code> and <code>view = "&lt;its id&gt;"</code> on the controls placed on it; the Input viewer then shows a tab for each view.</p>
+            <p><strong>Extra buttons (Linux).</strong> Some controllers report a switch only in their raw HID reports, marked as unused, so no driver passes it on: a grip's mode button, for example. A plugin can turn such a bit into a button. On Linux, Joystick Gobloon then reads it from the stick's raw HID device and adds it as that button, held while the bit is set, so it can be a modifier or start actions like any other button. Look for the byte in a dump of the raw device (<code>sudo hexdump -C /dev/hidrawN</code>) while you flip the switch:</p>
+<pre><code>[[hid-button]]
+report = 1                # report id, the first byte of each report (left out: no ids)
+byte = 63                 # the byte, counted from 0 with the report id
+mask = 0x02               # the bits that change
+# value = 0x02            # held only at this value (left out: any bit of mask set)
+button = 33               # a number above the controller's own buttons</code></pre>
+            <p>The first time, the stick's Devices page tab may ask for your password to let Joystick Gobloon read the raw device (<span class="term">Read all buttons</span>); with System Gobloon installed it does that by itself. Windows does not read extra buttons yet.</p>
           </article>
           <article class="learn-action" id="inputs-gob">
             <h3><i class="ph ph-list-numbers" aria-hidden="true"></i>inputs.gob</h3>

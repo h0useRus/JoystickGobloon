@@ -129,3 +129,30 @@ fn truncated_descriptors_do_not_panic() {
     }
     let _ = buttons(&[0xFE, 0x10]);
 }
+
+#[test]
+fn extra_buttons_come_from_constant_bits() {
+    let mut layout = buttons(STICK);
+    assert_eq!(layout.sizes, vec![(1, 21)]);
+    // Only the extra button: the device's own come from evdev.
+    layout.buttons.clear();
+    layout.reports.clear();
+    // The constant byte, as read: id, 4 bytes of axes, 16 of buttons, then it.
+    layout.add_extra(&[crate::HidButton {
+        report: 1,
+        byte: 21,
+        mask: 0x02,
+        value: None,
+        button: 33,
+    }]);
+    assert_eq!(layout.reports, vec![(1, 21)], "read whole at open");
+    let mut report = vec![0u8; 22];
+    report[0] = 1;
+    let mut seen = Vec::new();
+    apply(&layout, &report, &mut |b, p| seen.push((b, p)));
+    report[21] = 0x02;
+    apply(&layout, &report, &mut |b, p| seen.push((b, p)));
+    report[0] = 2;
+    apply(&layout, &report, &mut |b, p| seen.push((b, p)));
+    assert_eq!(seen, vec![(33, false), (33, true)]);
+}

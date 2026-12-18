@@ -7,9 +7,11 @@
 
 pub mod exclusive;
 mod filter;
+mod hid_buttons;
 mod platform;
 mod service;
 
+pub use hid_buttons::{HidButton, HidRule, buttons_for, match_score};
 /// Linux: device nodes of the controllers, for SystemGobloon; the keys the keyboards hold.
 #[cfg(target_os = "linux")]
 pub use platform::{Nodes, Opener, controller_nodes, held_keys, key_held, set_opener};
@@ -37,6 +39,13 @@ pub fn blocked_keys_held() -> Vec<(u16, bool)> {
 /// low-level hooks can; evdev input is read beside other programs).
 pub fn can_block_inputs() -> bool {
     platform::keyboard::CAN_BLOCK
+}
+
+/// Whether controllers here get the extra buttons of [`HidRule`]s
+/// ([`InputService::set_hid_rules`]): the platform reads their raw HID input reports (Linux).
+pub fn reads_hid_buttons() -> bool {
+    use platform::Backend;
+    platform::Platform::HID_BUTTONS
 }
 
 /// Number of DirectInput axis slots: X, Y, Z, Rx, Ry, Rz, Slider 0, Slider 1.

@@ -3,7 +3,7 @@
 //! `windows/`: DirectInput, the keyboard hook and WinMM controller numbers;
 //! `linux/`: evdev controllers and keyboards, joydev numbers; `none.rs`: no controllers.
 
-use crate::{Calibrations, DeviceState};
+use crate::{Calibrations, DeviceState, HidButton, HidRule};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -34,6 +34,8 @@ pub(crate) trait Backend: Sized {
     /// milliseconds with some devices): a backend of its own looks on another thread, so reading
     /// the controllers never waits for it.
     const SCAN_ON_THREAD: bool = false;
+    /// Devices get the extra buttons of the [`HidRule`] they fit ([`Device::hid_buttons`]).
+    const HID_BUTTONS: bool = false;
 
     /// `None` when the platform's input API is not available.
     fn new() -> Option<Self>;
@@ -45,8 +47,8 @@ pub(crate) trait Backend: Sized {
     /// Attached controllers with their device ids (Gremlin's GUID format).
     fn attached(&self) -> Vec<(String, Self::Found)>;
     /// Opens a controller. `events`: it is read when it signals a change (event mode) instead
-    /// of being polled.
-    fn open(&self, found: &Self::Found, events: bool) -> Option<Self::Device>;
+    /// of being polled. `rules`: extra buttons by device (only with [`Backend::HID_BUTTONS`]).
+    fn open(&self, found: &Self::Found, events: bool, rules: &[HidRule]) -> Option<Self::Device>;
     /// Waits until a device may have changed (event mode) or `poll` passed. In event mode
     /// `poll` paces only the devices that cannot signal a change. `wake`: return after that
     /// long at the latest (a debounced input is due).
@@ -85,6 +87,10 @@ pub(crate) trait Device {
     /// Takes the device for this process alone, or lets go of it (only with
     /// [`Backend::EXCLUSIVE`]).
     fn set_exclusive(&mut self, _on: bool) {}
+    /// The extra buttons it was opened with (see [`Backend::HID_BUTTONS`]).
+    fn hid_buttons(&self) -> &[HidButton] {
+        &[]
+    }
 }
 
 /// Formats GUID parts the way Gremlin writes device ids.

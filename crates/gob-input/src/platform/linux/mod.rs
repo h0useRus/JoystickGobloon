@@ -22,7 +22,7 @@ use evdev::{ABS_CNT, Bits, Caps, EV_ABS, EV_KEY, EV_SYN, KEY_CNT, Node, SYN_DROP
 
 use super::Buffered;
 use super::{format_guid, normalize_axis};
-use crate::{AXIS_SLOTS, Calibration, Calibrations, DeviceInfo, DeviceState};
+use crate::{AXIS_SLOTS, Calibration, Calibrations, DeviceInfo, DeviceState, HidButton, HidRule};
 
 /// Event mode: devices are also read this often without new events, as a fallback.
 const EVENT_TIMEOUT: Duration = Duration::from_millis(20);
@@ -76,6 +76,7 @@ impl super::Backend for Platform {
     type Found = Found;
     type Device = Device;
     const EXCLUSIVE: bool = true;
+    const HID_BUTTONS: bool = true;
 
     fn new() -> Option<Self> {
         Some(Self {
@@ -127,8 +128,8 @@ impl super::Backend for Platform {
         found
     }
 
-    fn open(&self, found: &Found, events: bool) -> Option<Device> {
-        match Device::open(found, events) {
+    fn open(&self, found: &Found, events: bool, rules: &[HidRule]) -> Option<Device> {
+        match Device::open(found, events, rules) {
             Ok(dev) => Some(dev),
             Err(e) => {
                 log::warn!("{}: {e}", found.path.display());
@@ -403,30 +404,80 @@ fn hidraw_path(event_node: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Buttons to read from the raw HID node because evdev has fewer: where they sit in the input
-/// reports and how many there are (the highest button number).
+/// Buttons to read from the raw HID node: all of them because evdev has fewer, or only the
+/// extra ones of a device plugin ([`HidButton`]). Where they sit in the input reports and how
+/// many there are (the highest button number).
 struct RawPlan {
     path: PathBuf,
     layout: hid::Layout,
+    /// Every button comes from the raw reports, evdev's are ignored.
+    all: bool,
     count: usize,
 }
 
 impl RawPlan {
     /// A plan when evdev got the kernel's most buttons and the report descriptor of `hidraw`
-    /// declares more.
-    fn new(hidraw: &str, evdev_buttons: usize) -> Option<Self> {
-        if hidraw.is_empty() || evdev_buttons < EVDEV_MAX_BUTTONS {
+    /// declares more, or when the device has `extra` buttons.
+    fn new(hidraw: &str, evdev_buttons: usize, extra: &[HidButton]) -> Option<Self> {
+        if hidraw.is_empty() || (evdev_buttons < EVDEV_MAX_BUTTONS && extra.is_empty()) {
             return None;
         }
         let path = PathBuf::from(hidraw);
-        let mut layout = hid::buttons(&hid::descriptor(&path)?);
+        Self::with(
+            path.clone(),
+            hid::buttons(&hid::descriptor(&path)?),
+            evdev_buttons,
+            extra,
+        )
+    }
+
+    /// The plan for a device whose report descriptor declares `layout`.
+    fn with(
+        path: PathBuf,
+        mut layout: hid::Layout,
+        evdev_buttons: usize,
+        extra: &[HidButton],
+    ) -> Option<Self> {
         layout
             .buttons
             .retain(|b| usize::from(b.usage) <= MAX_BUTTONS);
-        let count = layout.buttons.iter().map(|b| usize::from(b.usage)).max()?;
-        (count > evdev_buttons).then_some(Self {
+        let declared = layout.buttons.iter().map(|b| usize::from(b.usage)).max();
+        let all = evdev_buttons >= EVDEV_MAX_BUTTONS && declared.is_some_and(|d| d > evdev_buttons);
+        let own = if all {
+            declared.unwrap_or(0)
+        } else {
+            layout.buttons.clear();
+            layout.reports.clear();
+            evdev_buttons
+        };
+        // An extra button on one of the device's own would fight it.
+        let extra: Vec<HidButton> = extra
+            .iter()
+            .filter(|b| {
+                let fits = (own + 1..=MAX_BUTTONS).contains(&usize::from(b.button));
+                if !fits {
+                    log::warn!(
+                        "{}: extra button {} is not above the device's {own} buttons",
+                        path.display(),
+                        b.button
+                    );
+                }
+                fits
+            })
+            .cloned()
+            .collect();
+        if !all && extra.is_empty() {
+            return None;
+        }
+        layout.add_extra(&extra);
+        let count = extra
+            .iter()
+            .map(|b| usize::from(b.button))
+            .fold(own, usize::max);
+        Some(Self {
             path,
             layout,
+            all,
             count,
         })
     }
@@ -476,8 +527,11 @@ pub(crate) struct Device {
     dropped: bool,
     /// Grabbed (`EVIOCGRAB`): only this process gets its events.
     grabbed: bool,
-    /// Buttons come from the raw HID node (the device has more than evdev passes on).
+    /// Buttons come from the raw HID node (the device has more than evdev passes on, or extra
+    /// ones).
     raw: Option<hid::Raw>,
+    /// The extra buttons it was opened with.
+    hid_buttons: Vec<HidButton>,
     /// The raw HID node could not be opened yet (no access): tried again every [`RAW_RETRY`].
     raw_pending: Option<(RawPlan, Instant)>,
 }
@@ -491,7 +545,7 @@ fn raw_changed(path: &str, opened: bool) -> bool {
 }
 
 impl Device {
-    fn open(found: &Found, events: bool) -> io::Result<Self> {
+    fn open(found: &Found, events: bool, rules: &[HidRule]) -> io::Result<Self> {
         let node = Node::open(&found.path)?;
         let caps = node.caps();
         let codes = button_codes(&caps.keys);
@@ -518,7 +572,9 @@ impl Device {
         let mut slots: Vec<u8> = axes.iter().flatten().map(|a| a.slot as u8 + 1).collect();
         slots.sort_unstable();
         let hid_path = hidraw_path(&found.path);
-        let (raw, raw_pending) = match RawPlan::new(&hid_path, codes.len()) {
+        let name = usb_product(&found.path).unwrap_or_else(|| node.name());
+        let hid_buttons = crate::buttons_for(rules, vendor_id, product_id, &name).to_vec();
+        let (raw, raw_pending) = match RawPlan::new(&hid_path, codes.len(), &hid_buttons) {
             Some(plan) => match plan.open() {
                 Ok(raw) => {
                     if raw_changed(&hid_path, true) {
@@ -528,7 +584,7 @@ impl Device {
                             plan.count
                         );
                     }
-                    (Some((raw, plan.count)), None)
+                    (Some((raw, plan.count, plan.all)), None)
                 }
                 Err(e) => {
                     if raw_changed(&hid_path, false) {
@@ -544,17 +600,17 @@ impl Device {
             },
             None => (None, None),
         };
-        if raw.is_some() {
+        if raw.as_ref().is_some_and(|(_, _, all)| *all) {
             // Every button comes from the raw reports; evdev's key events are ignored.
             buttons.fill(u8::MAX);
         }
         let info = DeviceInfo {
             guid: found.guid.clone(),
-            name: usb_product(&found.path).unwrap_or_else(|| node.name()),
+            name,
             vendor_id,
             product_id,
             axes: slots,
-            buttons: raw.as_ref().map_or(codes.len(), |(_, n)| *n),
+            buttons: raw.as_ref().map_or(codes.len(), |(_, n, _)| *n),
             hats: hat_count,
             hid_path,
             own: keyboard::is_own(&node),
@@ -574,7 +630,8 @@ impl Device {
             events,
             dropped: false,
             grabbed: false,
-            raw: raw.map(|(r, _)| r),
+            raw: raw.map(|(r, _, _)| r),
+            hid_buttons,
             raw_pending,
         };
         dev.sync();
@@ -645,7 +702,7 @@ impl Device {
         let Ok(raw) = plan.open() else {
             return;
         };
-        let count = plan.count;
+        let (count, all) = (plan.count, plan.all);
         if raw_changed(&plan.path.to_string_lossy(), true) {
             log::info!(
                 "{}: {count} buttons read from {}",
@@ -655,7 +712,9 @@ impl Device {
         }
         self.raw_pending = None;
         self.raw = Some(raw);
-        self.buttons.fill(u8::MAX);
+        if all {
+            self.buttons.fill(u8::MAX);
+        }
         for s in [&mut self.state, &mut self.previous] {
             s.info.buttons = count;
             s.info.unread_buttons = 0;
@@ -749,6 +808,10 @@ impl super::Device for Device {
 
     fn state(&self) -> &DeviceState {
         &self.state
+    }
+
+    fn hid_buttons(&self) -> &[HidButton] {
+        &self.hid_buttons
     }
 
     fn previous(&self) -> &DeviceState {

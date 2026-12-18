@@ -21,7 +21,7 @@ impl super::Backend for Platform {
         Vec::new()
     }
 
-    fn open(&self, _: &(), _: bool) -> Option<NoDevice> {
+    fn open(&self, _: &(), _: bool, _: &[crate::HidRule]) -> Option<NoDevice> {
         None
     }
 
