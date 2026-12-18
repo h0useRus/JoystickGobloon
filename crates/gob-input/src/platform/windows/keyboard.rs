@@ -4,6 +4,11 @@
 //! Auto-repeat is filtered (only the first press and the release are reported) and injected
 //! keys and clicks are ignored, so what our own map-to-keyboard, map-to-mouse or macro actions
 //! send never comes back as input. Mouse motion is passed on at once.
+//!
+//! The hooks see nothing while Windows shows a secure screen (lock screen, Ctrl+Alt+Del, an
+//! administrator prompt), so a key let go there would stay held: once such a screen takes the
+//! input, every key and button held is reported released and blocked ones are forgotten, as a
+//! game does when it loses focus.
 
 use std::sync::Arc;
 
@@ -30,23 +35,34 @@ mod imp {
     use std::sync::{Mutex, OnceLock};
     use std::thread::JoinHandle;
 
-    use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Foundation::{HANDLE, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, GetUserObjectInformationW,
+        OpenInputDesktop, UOI_NAME,
+    };
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED,
-        LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PostThreadMessageW, SetWindowsHookExW,
-        TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL, WM_QUIT,
-        WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_XBUTTONDOWN, WM_XBUTTONUP,
+        LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PostThreadMessageW, SetTimer,
+        SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL,
+        WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL,
+        WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WM_XBUTTONDOWN,
+        WM_XBUTTONUP,
     };
 
     use super::{KeySink, MouseSink};
+
+    /// How often the hook thread looks whether a secure screen took the input, while anything
+    /// is held.
+    const SECURE_CHECK_MS: u32 = 250;
 
     struct State {
         keys: KeySink,
         mouse: MouseSink,
         down: HashSet<(u16, bool)>,
+        /// Mouse buttons held (the wheel's notches are never held).
+        buttons: HashSet<u8>,
     }
 
     /// The hook procedures have no context argument: the sinks live here.
@@ -83,6 +99,63 @@ mod imp {
             .unwrap_or_else(|e| e.into_inner())
             .keys_down
             .clone()
+    }
+
+    /// Reports every key and mouse button held as released and forgets the blocked ones held:
+    /// their releases will not come (see the module notes).
+    fn release_all(state: &mut State, blocked: &mut Blocked) {
+        for (scan, extended) in state.down.drain() {
+            (state.keys)(scan, extended, false);
+        }
+        for button in state.buttons.drain() {
+            (state.mouse)(button, false);
+        }
+        blocked.keys_down.clear();
+        blocked.mouse_down.clear();
+    }
+
+    /// Whether the input is on another desktop than the user's: a secure screen (lock screen,
+    /// Ctrl+Alt+Del, administrator prompt), which a program cannot even open.
+    fn input_elsewhere() -> bool {
+        // SAFETY: the desktop handle is closed below; the name buffer is valid for its size.
+        unsafe {
+            let Ok(desktop) =
+                OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS)
+            else {
+                return true;
+            };
+            let mut name = [0u16; 64];
+            let size = std::mem::size_of_val(&name) as u32;
+            let read = GetUserObjectInformationW(
+                HANDLE(desktop.0),
+                UOI_NAME,
+                Some(name.as_mut_ptr().cast()),
+                size,
+                None,
+            );
+            let _ = CloseDesktop(desktop);
+            let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+            read.is_ok() && !String::from_utf16_lossy(&name[..len]).eq_ignore_ascii_case("Default")
+        }
+    }
+
+    /// Timer tick of the hook thread: everything held is let go once the input is elsewhere.
+    fn check_secure_screen() {
+        let Some(Ok(mut guard)) = STATE.get().map(|m| m.lock()) else {
+            return;
+        };
+        let Some(state) = guard.as_mut() else {
+            return;
+        };
+        let mut b = BLOCKED.lock().unwrap_or_else(|e| e.into_inner());
+        let held = !state.down.is_empty()
+            || !state.buttons.is_empty()
+            || !b.keys_down.is_empty()
+            || !b.mouse_down.is_empty();
+        if held && input_elsewhere() {
+            log::debug!("input went to a secure screen: held keys and buttons let go");
+            release_all(state, &mut b);
+        }
     }
 
     /// Whether a press or release goes no further. A press is kept when its input is blocked
@@ -197,8 +270,8 @@ mod imp {
                 && let Some((button, pressed)) = mouse_button(wparam.0 as u32, info.mouseData)
             {
                 let wheel = button == super::WHEEL_UP || button == super::WHEEL_DOWN;
-                if let Some(Ok(guard)) = STATE.get().map(|m| m.lock())
-                    && let Some(state) = guard.as_ref()
+                if let Some(Ok(mut guard)) = STATE.get().map(|m| m.lock())
+                    && let Some(state) = guard.as_mut()
                 {
                     if wheel {
                         // A press and its release per notch (WHEEL_DELTA = 120); a fast turn
@@ -209,6 +282,11 @@ mod imp {
                             (state.mouse)(button, false);
                         }
                     } else {
+                        if pressed {
+                            state.buttons.insert(button);
+                        } else {
+                            state.buttons.remove(&button);
+                        }
                         (state.mouse)(button, pressed);
                     }
                 }
@@ -239,6 +317,7 @@ mod imp {
             keys,
             mouse,
             down: HashSet::new(),
+            buttons: HashSet::new(),
         });
         let (tx, rx) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new()
@@ -260,8 +339,14 @@ mod imp {
                     if keyboard.is_err() && mouse.is_err() {
                         return;
                     }
+                    // A thread timer: WM_TIMER comes through this thread's message loop.
+                    SetTimer(None, 0, SECURE_CHECK_MS, None);
                     let mut msg = MSG::default();
                     while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                        if msg.message == WM_TIMER {
+                            check_secure_screen();
+                            continue;
+                        }
                         let _ = TranslateMessage(&msg);
                         DispatchMessageW(&msg);
                     }
@@ -296,6 +381,7 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use std::sync::Arc;
 
         #[test]
         fn blocked_presses_keep_their_release() {
@@ -309,6 +395,50 @@ mod imp {
                 "pressed before blocking"
             );
             assert!(!swallow(&list, &mut down, 2, true));
+        }
+
+        #[test]
+        fn release_all_lets_go_of_everything_held() {
+            let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+            let (k, m) = (seen.clone(), seen.clone());
+            let mut state = State {
+                keys: Arc::new(move |scan, _, pressed| {
+                    k.lock().unwrap().push(format!("key {scan:#x} {pressed}"));
+                }),
+                mouse: Arc::new(move |button, pressed| {
+                    m.lock().unwrap().push(format!("mouse {button} {pressed}"));
+                }),
+                down: HashSet::from([(0x1D, true)]),
+                buttons: HashSet::from([super::super::LEFT]),
+            };
+            let mut blocked = Blocked {
+                keys: vec![(0x1D, true)],
+                keys_down: vec![(0x1D, true)],
+                mouse_down: vec![super::super::LEFT],
+                ..Blocked::default()
+            };
+            release_all(&mut state, &mut blocked);
+            let mut seen = seen.lock().unwrap().clone();
+            seen.sort();
+            assert_eq!(seen, ["key 0x1d false", "mouse 1 false"]);
+            assert!(state.down.is_empty() && state.buttons.is_empty());
+            assert!(blocked.keys_down.is_empty() && blocked.mouse_down.is_empty());
+            assert_eq!(blocked.keys, [(0x1D, true)], "still blocked from now on");
+            // The release made on the secure screen never comes; the next press is a press.
+            assert!(swallow(
+                &blocked.keys,
+                &mut blocked.keys_down,
+                (0x1D, true),
+                true
+            ));
+            assert_eq!(blocked.keys_down, [(0x1D, true)]);
+        }
+
+        /// Needs the user's own desktop in front (not on CI's service session).
+        #[test]
+        #[ignore]
+        fn the_users_desktop_has_the_input() {
+            assert!(!input_elsewhere());
         }
 
         #[test]
