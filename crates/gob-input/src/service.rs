@@ -8,7 +8,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::filter::Filtered;
-use crate::{Calibration, DeviceState, InputEvent, Timed};
+use crate::{Calibration, DeviceState, HidRule, InputEvent, Timed};
 
 /// Calibration per (device GUID, axis slot); axes without one use DirectInput's range.
 pub type Calibrations = std::collections::HashMap<(String, u8), Calibration>;
@@ -139,6 +139,10 @@ pub struct InputService {
     /// Bumped on every calibration or debounce change, so the polling thread copies the maps
     /// only then.
     calibration_version: Arc<AtomicU64>,
+    /// See [`InputService::set_hid_rules`].
+    hid_rules: Arc<RwLock<Vec<HidRule>>>,
+    /// Bumped when the rules change.
+    hid_version: Arc<AtomicU64>,
     /// See [`InputService::set_event_mode`].
     event_mode: Arc<AtomicBool>,
     /// See [`InputService::set_poll_interval`], in microseconds.
@@ -182,6 +186,8 @@ impl InputService {
         let calibrations: Arc<RwLock<Calibrations>> = Arc::default();
         let debounce: Arc<RwLock<HashMap<String, u16>>> = Arc::default();
         let calibration_version = Arc::new(AtomicU64::new(0));
+        let hid_rules: Arc<RwLock<Vec<HidRule>>> = Arc::default();
+        let hid_version = Arc::new(AtomicU64::new(0));
         let event_mode = Arc::new(AtomicBool::new(false));
         let poll_interval = Arc::new(AtomicU64::new(DEFAULT_POLL_INTERVAL.as_micros() as u64));
         let polling = Arc::new(AtomicBool::new(true));
@@ -197,6 +203,7 @@ impl InputService {
             let (version, mode) = (calibration_version.clone(), event_mode.clone());
             let (poll, polling) = (poll_interval.clone(), polling.clone());
             let scanned = scanned.clone();
+            let (rules, rules_version) = (hid_rules.clone(), hid_version.clone());
             std::thread::Builder::new()
                 .name("gob-input".into())
                 .spawn(move || {
@@ -207,6 +214,8 @@ impl InputService {
                         calibrations: &cal,
                         debounce: &debounce,
                         calibration_version: &version,
+                        hid_rules: &rules,
+                        hid_version: &rules_version,
                         event_mode: &mode,
                         poll_interval: &poll,
                         polling: &polling,
@@ -246,6 +255,8 @@ impl InputService {
             calibrations,
             debounce,
             calibration_version,
+            hid_rules,
+            hid_version,
             event_mode,
             poll_interval,
             polling,
@@ -330,6 +341,21 @@ impl InputService {
         self.calibration_version.fetch_add(1, Ordering::Release);
     }
 
+    /// Sets the extra buttons of controllers (from the device plugins; see [`HidRule`]): a device
+    /// whose buttons change is opened again. Cheap when nothing changed. Does nothing where
+    /// [`crate::reads_hid_buttons`] is false.
+    pub fn set_hid_rules(&self, rules: Vec<HidRule>) {
+        if !crate::reads_hid_buttons() {
+            return;
+        }
+        let mut current = self.hid_rules.write().unwrap_or_else(|e| e.into_inner());
+        if *current != rules {
+            *current = rules;
+            drop(current);
+            self.hid_version.fetch_add(1, Ordering::Release);
+        }
+    }
+
     /// Event mode (`true`): devices are read when DirectInput signals a change, and button and
     /// hat changes come from its buffer, so short presses between two reads are kept.
     /// Polling mode (`false`, the default): every device is read every poll interval.
@@ -409,6 +435,8 @@ struct Shared<'a> {
     calibrations: &'a RwLock<Calibrations>,
     debounce: &'a RwLock<HashMap<String, u16>>,
     calibration_version: &'a AtomicU64,
+    hid_rules: &'a RwLock<Vec<HidRule>>,
+    hid_version: &'a AtomicU64,
     event_mode: &'a AtomicBool,
     poll_interval: &'a AtomicU64,
     polling: &'a AtomicBool,
@@ -482,8 +510,30 @@ fn run(shared: &Shared, on_change: &dyn Fn()) {
     let mut filters: HashMap<String, Filtered> = HashMap::new();
     let mut cal_version = None;
     let mut exclusive_version = None;
+    let mut rules: Vec<HidRule> = Vec::new();
+    let mut rules_version = 0;
+    // Devices were opened again with other buttons: the snapshot is built anew.
+    let mut reopened = false;
     while !shared.stop.load(Ordering::Relaxed) {
         let mut changed = false;
+        let version = shared.hid_version.load(Ordering::Acquire);
+        if version != rules_version {
+            rules_version = version;
+            rules.clone_from(&shared.hid_rules.read().unwrap_or_else(|e| e.into_inner()));
+            let before = devices.len();
+            // Their buttons are set up when they are opened: the scan right away opens them again.
+            devices.retain(|d| {
+                let info = &d.state().info;
+                let wanted =
+                    crate::buttons_for(&rules, info.vendor_id, info.product_id, &info.name);
+                d.hid_buttons() == wanted
+            });
+            if devices.len() != before {
+                next_scan = Instant::now();
+                announce = true;
+                reopened = true;
+            }
+        }
         let wanted = shared.event_mode.load(Ordering::Relaxed);
         if wanted != events {
             // The read mode is set up when a device is opened: reopen them in the new mode.
@@ -513,7 +563,7 @@ fn run(shared: &Shared, on_change: &dyn Fn()) {
                 if devices.iter().any(|d| d.state().info.guid == *id) || failed.contains_key(id) {
                     continue;
                 }
-                let Some(mut dev) = platform.open(found, events) else {
+                let Some(mut dev) = platform.open(found, events, &rules) else {
                     failed.insert(id.clone(), now + REOPEN);
                     continue;
                 };
@@ -565,7 +615,7 @@ fn run(shared: &Shared, on_change: &dyn Fn()) {
         // calibration page, which redraws on its own; nobody is woken for it.
         let mut raw_changed = false;
         // A device's layout changed: the snapshot is built anew.
-        let mut relayout = false;
+        let mut relayout = std::mem::take(&mut reopened);
         for dev in &mut devices {
             let at = Instant::now();
             // Looked up by reference: an owned key would allocate per device and pass.

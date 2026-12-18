@@ -40,6 +40,9 @@ pub struct JoystickGobloonApp {
     profile: Option<LoadedProfile>,
     logo: egui::TextureHandle,
     input: gob_input::InputService,
+    /// Device plugin loads ([`crate::mapping::plugins_loaded`]) when their extra buttons were
+    /// last given to the input service.
+    hid_rules_seen: Option<u64>,
     devices_view: DevicesView,
     substitute: Option<SubstituteDialog>,
     wizard: Option<crate::wizard_view::Wizard>,
@@ -340,6 +343,7 @@ impl JoystickGobloonApp {
             profile: None,
             logo,
             input,
+            hid_rules_seen: None,
             devices_view: DevicesView::default(),
             substitute: None,
             wizard: None,
@@ -558,6 +562,18 @@ impl JoystickGobloonApp {
     /// profile runs: it reloads, so voice-input and send-osc actions follow at once and the
     /// speech model is freed; other changes wait for the next start (a reload releases what
     /// the profile holds down).
+    /// Gives the input service the extra buttons of the device plugins (raw HID bits such as a
+    /// grip's mode switch), at start and whenever the plugins load again.
+    fn set_hid_rules(&mut self) {
+        let loaded = crate::mapping::plugins_loaded();
+        if !gob_input::reads_hid_buttons() || self.hid_rules_seen == Some(loaded) {
+            return;
+        }
+        self.hid_rules_seen = Some(loaded);
+        let rules = gob_devices::catalog::hid_rules(&crate::mapping::plugin_dirs());
+        self.input.set_hid_rules(rules);
+    }
+
     fn set_services(&mut self) {
         let services = gob_engine::Services {
             voice: crate::voice::config(&self.settings),
@@ -2867,6 +2883,7 @@ impl eframe::App for JoystickGobloonApp {
         );
         self.sync_activation();
         self.release_unseen(ctx);
+        self.set_hid_rules();
         // Placing the overlay ends when its tab is not shown: another page, or the window
         // hidden or minimized (otherwise it would stay on screen catching clicks).
         let minimized = ctx.input(|i| i.viewport().minimized).unwrap_or(false);

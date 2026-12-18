@@ -6,6 +6,9 @@
 //! (`/sys/class/hidraw/hidrawN/device/report_descriptor`, readable by everyone); [`Raw`] reads
 //! the reports. Buttons are numbered by their HID usage like on Windows, so profiles count them
 //! the same way: usage 1 is button 1.
+//!
+//! The same reports carry the extra buttons of device plugins ([`crate::HidButton`]): bits the
+//! descriptor marks constant, which no driver passes on.
 
 use std::fs::File;
 use std::io;
@@ -49,6 +52,26 @@ pub struct Layout {
     pub has_ids: bool,
     /// The input reports holding buttons: (report id, length in bytes without the id).
     pub reports: Vec<(u8, usize)>,
+    /// Every input report the descriptor declares, the same way.
+    pub sizes: Vec<(u8, usize)>,
+    /// Extra buttons read from the reports ([`Layout::add_extra`]).
+    pub extra: Vec<crate::HidButton>,
+}
+
+impl Layout {
+    /// Reads `extra` buttons from the reports too, the ones before the descriptor's.
+    pub fn add_extra(&mut self, extra: &[crate::HidButton]) {
+        for b in extra {
+            if !self.reports.iter().any(|(id, _)| *id == b.report) {
+                // As read: with the id byte when the device uses ids.
+                let needed = usize::from(b.byte) + usize::from(!self.has_ids);
+                let declared = self.sizes.iter().find(|(id, _)| *id == b.report);
+                let len = declared.map_or(0, |(_, len)| *len).max(needed);
+                self.reports.push((b.report, len));
+            }
+        }
+        self.extra.extend_from_slice(extra);
+    }
 }
 
 /// The buttons a report descriptor declares in its input reports (variable, non-constant
@@ -147,6 +170,10 @@ pub fn buttons(desc: &[u8]) -> Layout {
             _ => {}
         }
     }
+    let sizes = (0..=255u8)
+        .filter(|&id| offsets[usize::from(id)] > 0)
+        .map(|id| (id, offsets[usize::from(id)].div_ceil(8) as usize))
+        .collect();
     let mut reports: Vec<(u8, usize)> = Vec::new();
     for b in &found {
         if !reports.iter().any(|(id, _)| *id == b.report) {
@@ -158,6 +185,8 @@ pub fn buttons(desc: &[u8]) -> Layout {
         buttons: found,
         has_ids,
         reports,
+        sizes,
+        extra: Vec::new(),
     }
 }
 
@@ -197,8 +226,13 @@ impl Raw {
             let n = unsafe { libc::ioctl(self.fd(), hidiocginput(len) as _, buf.as_mut_ptr()) };
             if n > 0 {
                 // The answer starts with the report id byte, also without report ids (0).
-                let data = &buf[1..(n as usize).min(len)];
-                apply_report(&self.layout.buttons, id, data, set);
+                let n = (n as usize).min(len);
+                let report = if self.layout.has_ids {
+                    &buf[..n]
+                } else {
+                    &buf[1..n]
+                };
+                apply(&self.layout, report, set);
             }
         }
     }
@@ -236,10 +270,21 @@ impl Raw {
 
 /// An input report as hidraw reads it: with its id byte when the device uses report ids.
 fn apply(layout: &Layout, report: &[u8], set: &mut dyn FnMut(u16, bool)) {
-    match (layout.has_ids, report.split_first()) {
-        (true, Some((&id, data))) => apply_report(&layout.buttons, id, data, set),
-        (true, None) => {}
-        (false, _) => apply_report(&layout.buttons, 0, report, set),
+    let id = match (layout.has_ids, report.split_first()) {
+        (true, Some((&id, data))) => {
+            apply_report(&layout.buttons, id, data, set);
+            id
+        }
+        (true, None) => return,
+        (false, _) => {
+            apply_report(&layout.buttons, 0, report, set);
+            0
+        }
+    };
+    for b in &layout.extra {
+        if let Some(pressed) = b.read(id, report) {
+            set(b.button, pressed);
+        }
     }
 }
 

@@ -140,3 +140,39 @@ fn ids_are_stable_and_distinct() {
         "our devices keep their id when renamed"
     );
 }
+
+/// A stick with 20 buttons evdev reads and a mode bit at the end of its 64-byte report 1.
+fn mode_stick() -> hid::Layout {
+    hid::Layout {
+        has_ids: true,
+        sizes: vec![(1, 63)],
+        ..hid::Layout::default()
+    }
+}
+
+fn mode_bit(button: u16) -> HidButton {
+    HidButton {
+        report: 1,
+        byte: 63,
+        mask: 0x02,
+        value: None,
+        button,
+    }
+}
+
+#[test]
+fn extra_buttons_read_beside_evdev() {
+    let path = PathBuf::from("/dev/hidraw9");
+    let plan = RawPlan::with(path.clone(), mode_stick(), 20, &[mode_bit(33)]).unwrap();
+    assert!(!plan.all, "evdev keeps its buttons");
+    assert_eq!(plan.count, 33);
+    assert_eq!(plan.layout.reports, vec![(1, 63)]);
+    assert!(
+        RawPlan::with(path.clone(), mode_stick(), 20, &[]).is_none(),
+        "nothing to read"
+    );
+    assert!(
+        RawPlan::with(path, mode_stick(), 20, &[mode_bit(12)]).is_none(),
+        "on one of its own buttons"
+    );
+}

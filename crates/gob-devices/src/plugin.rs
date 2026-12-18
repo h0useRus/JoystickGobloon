@@ -22,6 +22,12 @@
 //! kind = "trigger"
 //! at = [512, 330]
 //! side = "left"
+//!
+//! [[hid-button]]            # a bit of the raw reports no driver passes on (Linux)
+//! report = 1
+//! byte = 63
+//! mask = 0x02
+//! button = 33
 //! ```
 
 use std::collections::BTreeMap;
@@ -114,24 +120,26 @@ pub struct Match {
 impl Match {
     /// How well a device fits: `None` = not at all; more = closer.
     pub fn score(&self, vid: u16, pid: u16, name: &str) -> Option<u8> {
-        if vid != self.vid {
-            return None;
-        }
-        let pid_fits = match self.pid {
-            Some(p) if p != pid => return None,
-            Some(_) => true,
-            None => false,
-        };
-        let name_fits = match &self.name {
-            Some(part) if !name.to_lowercase().contains(&part.to_lowercase()) => return None,
-            Some(_) => true,
-            None => false,
-        };
-        if !pid_fits && !name_fits {
-            return None;
-        }
-        Some(u8::from(pid_fits) * 2 + u8::from(name_fits))
+        gob_input::match_score(self.vid, self.pid, self.name.as_deref(), (vid, pid, name))
     }
+}
+
+/// A button the controller sends only in its raw HID input reports (`[[hid-button]]`): a bit
+/// field its report descriptor marks constant, such as a grip's mode switch, which no driver
+/// passes on. Read where the platform reads raw reports (Linux), as button `button`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct HidButton {
+    /// Report id; 0 (or left out) when the device uses none.
+    #[serde(default)]
+    pub report: u8,
+    /// Byte in the report as a dump of the raw device shows it: the report id first.
+    pub byte: u16,
+    pub mask: u8,
+    /// Pressed while `byte & mask == value`; left out: while any bit of `mask` is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<u8>,
+    /// Button number: above the device's own buttons.
+    pub button: u16,
 }
 
 /// How well a device fits a list of matches: the best [`Match::score`], then the longest product
@@ -232,6 +240,50 @@ pub struct Manifest {
     pub views: Vec<View>,
     #[serde(default, rename = "control")]
     pub controls: Vec<Control>,
+    #[serde(default, rename = "hid-button", skip_serializing_if = "Vec::is_empty")]
+    pub hid_buttons: Vec<HidButton>,
+}
+
+impl Manifest {
+    /// Reads `device.gob` in plugin folder `dir`.
+    pub fn load(dir: &Path) -> Result<Self, String> {
+        let text =
+            std::fs::read_to_string(dir.join(MANIFEST)).map_err(|e| format!("{MANIFEST}: {e}"))?;
+        let manifest: Self =
+            toml::from_str(&text).map_err(|e| format!("{MANIFEST}: {}", e.message()))?;
+        if manifest.api > API {
+            return Err(format!(
+                "needs device plugin API {}, this version of the program has {API}",
+                manifest.api
+            ));
+        }
+        Ok(manifest)
+    }
+
+    /// The controllers the plugin fits, each with its extra buttons (none included: the plugin
+    /// fitting a device best decides).
+    pub fn hid_rules(&self) -> Vec<gob_input::HidRule> {
+        let buttons: Vec<gob_input::HidButton> = self
+            .hid_buttons
+            .iter()
+            .map(|b| gob_input::HidButton {
+                report: b.report,
+                byte: b.byte,
+                mask: b.mask,
+                value: b.value,
+                button: b.button,
+            })
+            .collect();
+        self.matches
+            .iter()
+            .map(|m| gob_input::HidRule {
+                vid: m.vid,
+                pid: m.pid,
+                name: m.name.clone(),
+                buttons: buttons.clone(),
+            })
+            .collect()
+    }
 }
 
 fn first_api() -> u32 {
@@ -253,17 +305,7 @@ pub struct DevicePlugin {
 impl DevicePlugin {
     /// Loads the plugin in `dir`.
     pub fn load(dir: &Path) -> Result<Self, String> {
-        let read = |name: &str| {
-            std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"))
-        };
-        let manifest: Manifest =
-            toml::from_str(&read(MANIFEST)?).map_err(|e| format!("{MANIFEST}: {}", e.message()))?;
-        if manifest.api > API {
-            return Err(format!(
-                "needs device plugin API {}, this version of the program has {API}",
-                manifest.api
-            ));
-        }
+        let manifest = Manifest::load(dir)?;
         let defaults = Inputs::load(&dir.join(INPUTS)).map_err(|e| format!("{INPUTS}: {e}"))?;
         let mut pictures = BTreeMap::new();
         for view in &manifest.views {
@@ -393,6 +435,38 @@ mod tests {
         assert_eq!(out, text.replace("  at = [3, 4]", "  at = [10, 21]"));
         let manifest: Manifest = toml::from_str(&out).unwrap();
         assert_eq!(manifest.controls[1].at, [10.0, 21.0]);
+    }
+
+    #[test]
+    fn hid_buttons_go_to_every_match() {
+        let text = [
+            "id = \"dev\"",
+            "name = \"Dev\"",
+            "brand = \"Test\"",
+            "[[match]]",
+            "vid = 0x044F",
+            "pid = 0x0440",
+            "[[match]]",
+            "vid = 0x044F",
+            "name = \"Dev L\"",
+            "[[hid-button]]",
+            "report = 1",
+            "byte = 63",
+            "mask = 0x02",
+            "button = 33",
+        ]
+        .join("\n");
+        let manifest: Manifest = toml::from_str(&text).unwrap();
+        let rules = manifest.hid_rules();
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[1].name.as_deref(), Some("Dev L"));
+        let b = &rules[0].buttons[0];
+        assert_eq!(
+            (b.report, b.byte, b.mask, b.value, b.button),
+            (1, 63, 2, None, 33)
+        );
+        let saved = toml::to_string(&manifest).unwrap();
+        assert!(saved.contains("[[hid-button]]"), "{saved}");
     }
 
     #[test]

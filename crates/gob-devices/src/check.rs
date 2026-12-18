@@ -124,6 +124,21 @@ pub fn check(plugin: &DevicePlugin) -> Vec<Issue> {
             }
         }
     }
+    let mut extra = BTreeSet::new();
+    for b in &manifest.hid_buttons {
+        let n = b.button;
+        if !(1..=128).contains(&n) {
+            error(format!("hid-button {n}: buttons are numbered 1 to 128"));
+        }
+        if !extra.insert(n) {
+            error(format!("hid-button {n} appears twice"));
+        }
+        if b.mask == 0 || b.value.is_some_and(|v| v & !b.mask != 0) {
+            error(format!(
+                "hid-button {n}: never pressed with this mask and value"
+            ));
+        }
+    }
     let controls = &manifest.controls;
     for (i, a) in controls.iter().enumerate() {
         for b in &controls[i + 1..] {
