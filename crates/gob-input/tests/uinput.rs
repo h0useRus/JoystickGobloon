@@ -13,10 +13,12 @@ use gob_input::{InputEvent, InputService};
 
 const EV_SYN: u16 = 0;
 const EV_KEY: u16 = 1;
+const EV_REL: u16 = 2;
 const EV_ABS: u16 = 3;
 const EV_REP: u16 = 0x14;
 const KEY_A: u16 = 30;
 const KEY_RIGHTCTRL: u16 = 97;
+const BTN_0: u16 = 0x100;
 const BTN_TRIGGER: u16 = 0x120;
 const BTN_TRIGGER_HAPPY: u16 = 0x2c0;
 const ABS_X: u16 = 0;
@@ -122,6 +124,19 @@ impl Virtual {
         )
     }
 
+    /// A 3D mouse: 15 buttons (`BTN_0`..) and relative X, Y, Z, Rx, Ry, Rz.
+    fn multi_axis(name: &str) -> Self {
+        Self::create_with(
+            name,
+            "",
+            [0x03, 0x046d, 0xc627, 1],
+            &[EV_REL],
+            BTN_0..BTN_0 + 15,
+            &[],
+            &[0, 1, 2, 3, 4, 5],
+        )
+    }
+
     /// `phys`: where the device says it is plugged in, empty for nowhere.
     fn create(
         name: &str,
@@ -130,6 +145,19 @@ impl Virtual {
         events: &[u16],
         keys: impl Iterator<Item = u16>,
         axes: &[(u16, i32, i32)],
+    ) -> Self {
+        Self::create_with(name, phys, id, events, keys, axes, &[])
+    }
+
+    /// Like [`Virtual::create`], with relative axes `rels` (needs `EV_REL` in `events`).
+    fn create_with(
+        name: &str,
+        phys: &str,
+        id: [u16; 4],
+        events: &[u16],
+        keys: impl Iterator<Item = u16>,
+        axes: &[(u16, i32, i32)],
+        rels: &[u16],
     ) -> Self {
         let file = OpenOptions::new()
             .write(true)
@@ -140,6 +168,9 @@ impl Virtual {
         }
         for code in keys {
             ioctl_int(&file, 101, code.into());
+        }
+        for &code in rels {
+            ioctl_int(&file, 102, code.into());
         }
         for &(code, minimum, maximum) in axes {
             ioctl_int(&file, 103, code.into());
@@ -293,6 +324,52 @@ fn virtual_stick_reads_back() {
     drop(stick);
     wait_for(&events, |e| matches!(e, InputEvent::DevicesChanged));
     assert!(!input.devices().iter().any(|d| d.info.name == NAME));
+}
+
+/// A 3D mouse (relative axes) is a controller: its axes read how far the cap is pushed and
+/// come back to the center when it stops sending (evdev passes on no relative 0).
+#[test]
+#[ignore = "needs /dev/uinput"]
+fn multi_axis_controller_reads_back() {
+    let _serial = serial();
+    let name = "Test 3D mouse";
+    let mut puck = Virtual::multi_axis(name);
+    let input = InputService::start(|| {});
+    input.set_event_mode(true);
+    let events = input.subscribe();
+    let end = Instant::now() + Duration::from_secs(5);
+    let state = loop {
+        if let Some(d) = input.devices().iter().find(|d| d.info.name == name) {
+            break d.clone();
+        }
+        assert!(Instant::now() < end, "3D mouse not found");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(state.info.axes, vec![1, 2, 3, 4, 5, 6]);
+    assert_eq!(state.info.buttons, 15);
+    std::thread::sleep(Duration::from_millis(300));
+
+    let axis = |id: u8, test: fn(f32) -> bool| move |e: &InputEvent| matches!(e, InputEvent::Axis { id: i, value, .. } if *i == id && test(*value));
+    puck.send(&[(EV_REL, 0, 350), (EV_REL, 1, -175)]);
+    wait_for(&events, axis(1, |v| v > 0.999));
+    wait_for(&events, axis(2, |v| (v + 0.5).abs() < 0.01));
+    // Y alone in the next report: X is back at 0.
+    puck.send(&[(EV_REL, 1, -100)]);
+    wait_for(&events, axis(1, |v| v.abs() < 0.001));
+    // Let go: nothing more comes, Y centers once quiet.
+    wait_for(&events, axis(2, |v| v.abs() < 0.001));
+
+    puck.send(&[(EV_KEY, BTN_0 + 14, 1)]);
+    wait_for(&events, |e| {
+        matches!(
+            e,
+            InputEvent::Button {
+                id: 15,
+                pressed: true,
+                ..
+            }
+        )
+    });
 }
 
 /// Our own Xbox-style gamepad has a real controller's ids (045e:028e): its `phys` tells it is

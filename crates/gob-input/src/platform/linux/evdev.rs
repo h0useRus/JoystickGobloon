@@ -9,12 +9,14 @@ use std::path::{Path, PathBuf};
 
 pub const EV_SYN: u16 = 0x00;
 pub const EV_KEY: u16 = 0x01;
+pub const EV_REL: u16 = 0x02;
 pub const EV_ABS: u16 = 0x03;
 pub const EV_REP: u16 = 0x14;
 pub const SYN_REPORT: u16 = 0;
 pub const SYN_DROPPED: u16 = 3;
 pub const KEY_CNT: usize = 0x300;
 pub const ABS_CNT: usize = 0x40;
+pub const REL_CNT: usize = 0x10;
 const PROP_CNT: usize = 0x20;
 
 /// `struct input_event`.
@@ -26,6 +28,7 @@ pub struct Caps {
     pub events: Bits,
     pub keys: Bits,
     pub abs: Bits,
+    pub rel: Bits,
     pub props: Bits,
 }
 
@@ -142,6 +145,7 @@ impl Node {
             events: self.bits(0x20, 32),
             keys: self.bits(0x20 + u32::from(EV_KEY), KEY_CNT),
             abs: self.bits(0x20 + u32::from(EV_ABS), ABS_CNT),
+            rel: self.bits(0x20 + u32::from(EV_REL), REL_CNT),
             props: self.bits(0x09, PROP_CNT),
         }
     }

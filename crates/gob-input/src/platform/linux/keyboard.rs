@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use gob_uinput::keys::scan_code;
 
-use super::evdev::{EV_KEY, EV_REP, Node, NodeCache};
+use super::evdev::{EV_KEY, EV_REL, EV_REP, Node, NodeCache};
 
 /// Reports (scan code, extended, pressed).
 pub type KeySink = Arc<dyn Fn(u16, bool, bool) + Send + Sync>;
@@ -44,7 +44,6 @@ const KEY_ESC: usize = 1;
 const KEY_A: usize = 30;
 const KEY_Z: usize = 44;
 const KEY_SPACE: usize = 57;
-const EV_REL: u16 = 0x02;
 const REL_WHEEL: u16 = 0x08;
 const BTN_LEFT: u16 = 0x110;
 const BTN_RIGHT: u16 = 0x111;
@@ -211,10 +210,14 @@ fn is_keyboard(node: &Node) -> bool {
         && !is_own(node)
 }
 
-/// A mouse: a left button and relative motion; not one of our virtual devices.
+/// A mouse: a left button and relative motion; not one of our virtual devices nor a
+/// multi-axis controller (3D mouse) whose many buttons reach `BTN_LEFT`.
 fn is_mouse(node: &Node) -> bool {
     let caps = node.caps();
-    caps.events.has(EV_REL.into()) && caps.keys.has(BTN_LEFT.into()) && !is_own(node)
+    caps.events.has(EV_REL.into())
+        && caps.keys.has(BTN_LEFT.into())
+        && !super::is_multi_axis_with_buttons(&caps)
+        && !is_own(node)
 }
 
 /// The keyboards [`held_keys`] reads, kept open between calls: opening and closing every event
