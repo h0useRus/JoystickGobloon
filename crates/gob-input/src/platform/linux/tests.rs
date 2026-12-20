@@ -1,6 +1,5 @@
 use super::*;
 
-const BTN_MISC: usize = 0x100;
 const BTN_TRIGGER: usize = 0x120;
 const BTN_SOUTH: usize = 0x130;
 const BTN_LEFT: usize = 0x110;
@@ -59,6 +58,13 @@ fn joysticks_and_not() {
     assert!(
         is_joystick(&rel_caps(&[BTN_MISC, BTN_MISC + 1], &[0, 1, 2, 3, 4, 5])),
         "3D mouse"
+    );
+    assert!(
+        is_joystick(&rel_caps(
+            &(BTN_MISC..BTN_MISC + 20).collect::<Vec<_>>(),
+            &[0, 1, 2, 3, 4, 5]
+        )),
+        "3D mouse with 20 buttons (the 17th on is BTN_LEFT..)"
     );
     assert!(
         !is_joystick(&rel_caps(&[BTN_LEFT], &[0, 1, 2, 8])),

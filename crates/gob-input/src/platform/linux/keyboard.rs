@@ -210,10 +210,14 @@ fn is_keyboard(node: &Node) -> bool {
         && !is_own(node)
 }
 
-/// A mouse: a left button and relative motion; not one of our virtual devices.
+/// A mouse: a left button and relative motion; not one of our virtual devices nor a
+/// multi-axis controller (3D mouse) whose many buttons reach `BTN_LEFT`.
 fn is_mouse(node: &Node) -> bool {
     let caps = node.caps();
-    caps.events.has(EV_REL.into()) && caps.keys.has(BTN_LEFT.into()) && !is_own(node)
+    caps.events.has(EV_REL.into())
+        && caps.keys.has(BTN_LEFT.into())
+        && !super::is_multi_axis_with_buttons(&caps)
+        && !is_own(node)
 }
 
 /// The keyboards [`held_keys`] reads, kept open between calls: opening and closing every event

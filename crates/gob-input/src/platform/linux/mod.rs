@@ -41,6 +41,8 @@ const EVDEV_MAX_BUTTONS: usize = 80;
 const RAW_RETRY: Duration = Duration::from_secs(2);
 
 const BTN_MOUSE: usize = 0x110;
+/// `BTN_0`: the first button of a device that is neither a mouse, joystick nor gamepad.
+const BTN_MISC: usize = 0x100;
 const BTN_JOYSTICK: usize = 0x120;
 /// End of the joystick and gamepad buttons (`BTN_DIGI`).
 const BTN_DIGI: usize = 0x140;
@@ -186,7 +188,7 @@ fn is_joystick(caps: &Caps) -> bool {
         .iter()
         .any(|&b| caps.keys.has(b))
         || caps.abs.any(ABS_MT_SLOT..ABS_CNT)
-        || (caps.keys.has(BTN_MOUSE) && !joy_buttons);
+        || (caps.keys.has(BTN_MOUSE) && !joy_buttons && !is_multi_axis_with_buttons(caps));
     !caps.props.has(INPUT_PROP_ACCELEROMETER)
         && !pointer
         && (joy_buttons || joy_axes || is_multi_axis(caps))
@@ -196,6 +198,12 @@ fn is_joystick(caps: &Caps) -> bool {
 /// pushed. A mouse has no relative Z (and has mouse buttons).
 fn is_multi_axis(caps: &Caps) -> bool {
     caps.events.has(EV_REL.into()) && (REL_X..=REL_Z).all(|c| caps.rel.has(c))
+}
+
+/// A multi-axis controller with its own buttons (`BTN_0`..). The kernel numbers its 17th
+/// button and on from `BTN_LEFT`, so such a one with many buttons is no mouse for having those.
+pub(super) fn is_multi_axis_with_buttons(caps: &Caps) -> bool {
+    is_multi_axis(caps) && caps.keys.has(BTN_MISC)
 }
 
 /// What identifies a device across restarts: its serial number, or where it is plugged in, and
@@ -884,6 +892,8 @@ impl Device {
             EV_SYN if event.code == SYN_DROPPED => self.dropped = true,
             EV_SYN if event.code == SYN_REPORT => {
                 if std::mem::take(&mut self.dropped) {
+                    // What came before the loss tells nothing about the next report.
+                    self.rel.seen = [false; REL_AXES];
                     self.sync();
                 } else {
                     let center = self.rel.end_report();
