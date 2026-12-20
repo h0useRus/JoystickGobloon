@@ -22,8 +22,17 @@ fn caps(keys: &[usize], abs: &[usize]) -> Caps {
         events: Bits::of(&events),
         keys: Bits::of(keys),
         abs: Bits::of(abs),
+        rel: Bits::default(),
         props: Bits::default(),
     }
+}
+
+/// A device with relative axes `rel` (and buttons `keys`).
+fn rel_caps(keys: &[usize], rel: &[usize]) -> Caps {
+    let mut caps = caps(keys, &[]);
+    caps.events = Bits::of(&[EV_SYN.into(), EV_KEY.into(), EV_REL.into()]);
+    caps.rel = Bits::of(rel);
+    caps
 }
 
 #[test]
@@ -47,6 +56,40 @@ fn joysticks_and_not() {
     let mut motion = caps(&[], &[ABS_X, ABS_Y, 0x02]);
     motion.props = Bits::of(&[INPUT_PROP_ACCELEROMETER]);
     assert!(!is_joystick(&motion), "motion sensor");
+    assert!(
+        is_joystick(&rel_caps(&[BTN_MISC, BTN_MISC + 1], &[0, 1, 2, 3, 4, 5])),
+        "3D mouse"
+    );
+    assert!(
+        !is_joystick(&rel_caps(&[BTN_LEFT], &[0, 1, 2, 8])),
+        "mouse with a tilt wheel"
+    );
+    assert!(!is_joystick(&rel_caps(&[], &[0, 1, 8])), "mouse");
+}
+
+#[test]
+fn relative_axes_center() {
+    let caps = rel_caps(&[BTN_MISC], &[0, 1, 2, 3, 4, 5]);
+    let mut rel = Relative::new(&caps, &[5]);
+    assert_eq!(rel.slots().collect::<Vec<_>>(), vec![0, 1, 2, 3, 4]);
+    assert!(
+        !rel.event(5, 10, Instant::now()),
+        "slot taken by an absolute axis"
+    );
+    assert!(!rel.event(8, 1, Instant::now()), "not an axis");
+    let t0 = Instant::now();
+    // Pushed along X and Y, then Y alone: X came back to 0.
+    assert!(rel.event(0, 200, t0) && rel.event(1, -50, t0));
+    assert_eq!(rel.end_report(), 0);
+    assert!(rel.event(1, -40, t0));
+    assert_eq!(rel.end_report(), 0b1);
+    // A turn report leaves the moves alone.
+    assert!(rel.event(3, 30, t0));
+    assert_eq!(rel.end_report(), 0);
+    // Let go: no more events, both center once quiet.
+    assert_eq!(rel.idle(t0 + REL_IDLE / 2), 0);
+    assert_eq!(rel.idle(t0 + REL_IDLE), 0b1010);
+    assert_eq!(rel.idle(t0 + REL_IDLE * 2), 0, "centered once");
 }
 
 #[test]

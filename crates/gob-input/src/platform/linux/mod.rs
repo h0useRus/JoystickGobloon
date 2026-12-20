@@ -18,7 +18,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use evdev::{ABS_CNT, Bits, Caps, EV_ABS, EV_KEY, EV_SYN, KEY_CNT, Node, SYN_DROPPED, SYN_REPORT};
+use evdev::{
+    ABS_CNT, Bits, Caps, EV_ABS, EV_KEY, EV_REL, EV_SYN, KEY_CNT, Node, SYN_DROPPED, SYN_REPORT,
+};
 
 use super::Buffered;
 use super::{format_guid, normalize_axis};
@@ -53,6 +55,16 @@ const ABS_HAT3Y: usize = 0x17;
 /// First multi-touch axis; it and everything after it are not joystick axes.
 const ABS_MT_SLOT: usize = 0x2f;
 const INPUT_PROP_ACCELEROMETER: usize = 0x06;
+const REL_X: usize = 0x00;
+const REL_Z: usize = 0x02;
+/// Relative axes read as a multi-axis controller's axes: X, Y, Z, Rx, Ry, Rz (codes = slots).
+const REL_AXES: usize = 6;
+/// How far a multi-axis controller (3D mouse) reports its cap pushed or turned, either way.
+const REL_RANGE: i32 = 350;
+/// A multi-axis controller sends its axes many times a second while the cap is off center, and
+/// nothing for an axis back at 0 (evdev drops relative events of 0): an axis quiet this long is
+/// centered.
+const REL_IDLE: Duration = Duration::from_millis(100);
 
 pub(crate) struct Platform {
     /// The "no access" warning is logged once.
@@ -164,8 +176,8 @@ impl super::Backend for Platform {
 }
 
 /// Whether the capabilities are a joystick's, gamepad's, wheel's or pedals' (after udev's
-/// `input_id`): joystick buttons, or joystick axes without being a mouse, touch surface, pen or
-/// motion sensor.
+/// `input_id`) or a multi-axis controller's (3D mouse: relative X, Y and Z): joystick buttons,
+/// or joystick axes without being a mouse, touch surface, pen or motion sensor.
 fn is_joystick(caps: &Caps) -> bool {
     let joy_buttons = caps.keys.any(BTN_JOYSTICK..BTN_DIGI)
         || caps.keys.any(BTN_TRIGGER_HAPPY..BTN_TRIGGER_HAPPY + 40);
@@ -175,7 +187,15 @@ fn is_joystick(caps: &Caps) -> bool {
         .any(|&b| caps.keys.has(b))
         || caps.abs.any(ABS_MT_SLOT..ABS_CNT)
         || (caps.keys.has(BTN_MOUSE) && !joy_buttons);
-    !caps.props.has(INPUT_PROP_ACCELEROMETER) && !pointer && (joy_buttons || joy_axes)
+    !caps.props.has(INPUT_PROP_ACCELEROMETER)
+        && !pointer
+        && (joy_buttons || joy_axes || is_multi_axis(caps))
+}
+
+/// Relative X, Y and Z: a multi-axis controller (3D mouse), whose axes tell how far its cap is
+/// pushed. A mouse has no relative Z (and has mouse buttons).
+fn is_multi_axis(caps: &Caps) -> bool {
+    caps.events.has(EV_REL.into()) && (REL_X..=REL_Z).all(|c| caps.rel.has(c))
 }
 
 /// What identifies a device across restarts: its serial number, or where it is plugged in, and
@@ -495,6 +515,76 @@ struct AxisMap {
     max: i32,
 }
 
+/// A multi-axis controller's relative axes (code = slot), whose values are how far the cap is
+/// pushed or turned. evdev passes on no 0, so an axis is centered when its group (move: X, Y, Z;
+/// turn: Rx, Ry, Rz) comes in a report without it, or when it stays quiet for [`REL_IDLE`].
+#[derive(Debug, Clone, Default)]
+struct Relative {
+    /// Read as an axis.
+    axes: [bool; REL_AXES],
+    /// When an axis off center last had an event.
+    moved: [Option<Instant>; REL_AXES],
+    /// Had an event in the current report.
+    seen: [bool; REL_AXES],
+}
+
+impl Relative {
+    /// The relative axes of a multi-axis controller whose slots no absolute axis takes.
+    fn new(caps: &Caps, taken: &[usize]) -> Self {
+        let mut rel = Self::default();
+        if is_multi_axis(caps) {
+            for (code, on) in rel.axes.iter_mut().enumerate() {
+                *on = caps.rel.has(code) && !taken.contains(&code);
+            }
+        }
+        rel
+    }
+
+    fn slots(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..REL_AXES).filter(|&c| self.axes[c])
+    }
+
+    /// An event of `code`: whether it is an axis (its slot is the code).
+    fn event(&mut self, code: usize, value: i32, now: Instant) -> bool {
+        if !self.axes.get(code).copied().unwrap_or(false) {
+            return false;
+        }
+        self.seen[code] = true;
+        self.moved[code] = (value != 0).then_some(now);
+        true
+    }
+
+    /// End of a report: the axes to center (bit = slot), those off center whose group came
+    /// without them.
+    fn end_report(&mut self) -> u8 {
+        let mut center = 0;
+        for group in [0..3, 3..REL_AXES] {
+            if !self.seen[group.clone()].contains(&true) {
+                continue;
+            }
+            for c in group {
+                if !self.seen[c] && self.moved[c].take().is_some() {
+                    center |= 1 << c;
+                }
+            }
+        }
+        self.seen = [false; REL_AXES];
+        center
+    }
+
+    /// The axes to center (bit = slot): off center and quiet for [`REL_IDLE`].
+    fn idle(&mut self, now: Instant) -> u8 {
+        let mut center = 0;
+        for (c, moved) in self.moved.iter_mut().enumerate() {
+            if moved.is_some_and(|at| now.saturating_duration_since(at) >= REL_IDLE) {
+                *moved = None;
+                center |= 1 << c;
+            }
+        }
+        center
+    }
+}
+
 /// One hat: its axis codes' ranges and current values.
 #[derive(Debug, Clone, Copy, Default)]
 struct Hat {
@@ -522,6 +612,10 @@ pub(crate) struct Device {
     /// Button index per key event code (`u8::MAX`: not a button).
     buttons: Vec<u8>,
     hats: [Hat; MAX_HATS],
+    /// A multi-axis controller's relative axes.
+    rel: Relative,
+    /// When the events being applied were read.
+    now: Instant,
     events: bool,
     /// Events were lost (`SYN_DROPPED`): read the whole state after this report.
     dropped: bool,
@@ -559,6 +653,8 @@ impl Device {
                 axes[code] = Some(AxisMap { slot, min, max });
             }
         }
+        let abs_slots: Vec<usize> = axes.iter().flatten().map(|a| a.slot).collect();
+        let rel = Relative::new(&caps, &abs_slots);
         let hat_count = hat_count(&caps.abs);
         let mut hats = [Hat::default(); MAX_HATS];
         for (n, hat) in hats.iter_mut().enumerate().take(hat_count) {
@@ -569,7 +665,11 @@ impl Device {
             }
         }
         let [_, vendor_id, product_id, _] = node.id();
-        let mut slots: Vec<u8> = axes.iter().flatten().map(|a| a.slot as u8 + 1).collect();
+        let mut slots: Vec<u8> = abs_slots
+            .iter()
+            .chain(&rel.slots().collect::<Vec<_>>())
+            .map(|&s| s as u8 + 1)
+            .collect();
         slots.sort_unstable();
         let hid_path = hidraw_path(&found.path);
         let name = usb_product(&found.path).unwrap_or_else(|| node.name());
@@ -627,6 +727,8 @@ impl Device {
             axes,
             buttons,
             hats,
+            rel,
+            now: Instant::now(),
             events,
             dropped: false,
             grabbed: false,
@@ -733,6 +835,22 @@ impl Device {
         };
     }
 
+    /// Relative axes to center (bit = slot).
+    fn center_rel(&mut self, slots: u8) {
+        for slot in (0..REL_AXES).filter(|s| slots & (1 << s) != 0) {
+            self.set_rel(slot, 0);
+        }
+    }
+
+    fn set_rel(&mut self, slot: usize, value: i32) {
+        let axis = AxisMap {
+            slot,
+            min: -REL_RANGE,
+            max: REL_RANGE,
+        };
+        self.set_axis(axis, value);
+    }
+
     /// An axis or hat axis value; hats take effect at the end of the report.
     fn set_abs(&mut self, code: usize, value: i32) {
         if let Some(axis) = self.axes.get(code).copied().flatten() {
@@ -768,6 +886,8 @@ impl Device {
                 if std::mem::take(&mut self.dropped) {
                     self.sync();
                 } else {
+                    let center = self.rel.end_report();
+                    self.center_rel(center);
                     self.end_report(emit);
                 }
             }
@@ -779,6 +899,9 @@ impl Device {
                 self.set_button(usize::from(i), event.value != 0, emit);
             }
             EV_ABS => self.set_abs(code, event.value),
+            EV_REL if self.rel.event(code, event.value, self.now) => {
+                self.set_rel(code, event.value);
+            }
             _ => {}
         }
     }
@@ -830,6 +953,7 @@ impl super::Device for Device {
     /// as they come (so short presses are kept); in polling mode the caller's diff finds them.
     fn read(&mut self, emit: &mut dyn FnMut(Buffered)) -> bool {
         self.previous.copy_readings(&self.state);
+        self.now = Instant::now();
         // SAFETY: `input_event` is plain data; all zeroes is a valid value.
         let mut buf: [evdev::Event; 64] = unsafe { std::mem::zeroed() };
         loop {
@@ -856,6 +980,8 @@ impl super::Device for Device {
             }
             None => self.retry_raw(),
         }
+        let quiet = self.rel.idle(self.now);
+        self.center_rel(quiet);
         if self.events {
             // Already sent: the diff must not send these again.
             self.previous.buttons.clone_from(&self.state.buttons);
