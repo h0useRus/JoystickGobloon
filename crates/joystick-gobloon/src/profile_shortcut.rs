@@ -29,6 +29,11 @@ struct Shared {
     /// No shortcut is being recorded in the settings.
     listening: AtomicBool,
     keys: Mutex<Vec<Key>>,
+    /// The window's output tester holds a virtual device: the window lets go of it first and
+    /// starts the profile itself.
+    tester: AtomicBool,
+    /// The shortcut asked the window to start the profile (see `tester`).
+    start: AtomicBool,
     /// The profile was stopped by the shortcut since the window last looked.
     stopped: AtomicBool,
 }
@@ -62,7 +67,11 @@ fn run(shared: &Shared, activation: &Activation, ctx: &egui::Context) {
                 shared.stopped.store(true, Ordering::Relaxed);
             } else if activation.profile_name().is_some() {
                 log::info!("profile started by its shortcut");
-                activation.start(Job::Shortcut);
+                if shared.tester.load(Ordering::Relaxed) {
+                    shared.start.store(true, Ordering::Relaxed);
+                } else {
+                    activation.start(Job::Shortcut);
+                }
             }
             ctx.request_repaint();
         }
@@ -86,6 +95,17 @@ impl ProfileShortcut {
             shared,
             codes: Vec::new(),
         })
+    }
+
+    /// The window's output tester holds a virtual device now (it does only while its page is
+    /// shown, so the window is there to start the profile).
+    pub fn set_tester(&self, holds: bool) {
+        self.shared.tester.store(holds, Ordering::Relaxed);
+    }
+
+    /// The shortcut asks the window to start the profile, once.
+    pub fn take_start(&self) -> bool {
+        self.shared.start.swap(false, Ordering::Relaxed)
     }
 
     /// The settings as they are now; `listening` is false while a shortcut is being recorded.
