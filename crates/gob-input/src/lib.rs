@@ -35,6 +35,12 @@ pub fn blocked_keys_held() -> Vec<(u16, bool)> {
     platform::keyboard::blocked_held()
 }
 
+/// Keyboard keys (scan code, extended) and mouse buttons (ids as in [`InputEvent::Mouse`]) held
+/// now, as reported in events: what a profile that starts meanwhile did not see go down.
+pub fn held_inputs() -> (Vec<(u16, bool)>, Vec<u8>) {
+    service::held_inputs()
+}
+
 /// Whether [`block_inputs`] can keep keys and mouse buttons from other programs here (Windows'
 /// low-level hooks can; evdev input is read beside other programs).
 pub fn can_block_inputs() -> bool {
