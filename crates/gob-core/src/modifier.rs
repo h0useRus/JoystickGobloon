@@ -13,12 +13,16 @@
 //!   (an axis with only a base, or a base plus additive M1, keeps working while M2 is held).
 //!
 //! A button chooses its layer when pressed and its release goes to the same layer, whatever the
-//! modifiers do meanwhile. Modifier inputs only switch layers; bindings on them are not run.
+//! modifiers do meanwhile. A modifier input blocks itself by default: it only switches layers, its
+//! own bindings do not run and a keyboard key or mouse button does not reach other programs.
+//! With `pass-through="true"` it is an input as well: its bindings run (in the layer of the other
+//! held modifiers) and the key or click goes on to other programs.
 //!
 //! In the profile (`<modifiers>` and attributes of `<action-configuration>`):
 //! ```xml
 //! <modifiers>
 //!   <modifier name="M1" device-id="{...}" input-type="button" input-id="2"/>
+//!   <modifier name="M2" device-id="{MOUSE_GUID}" input-type="button" input-id="5" pass-through="true"/>
 //! </modifiers>
 //! <action-configuration layer="M1+M2" additive="true">...</action-configuration>
 //! ```
@@ -38,11 +42,14 @@ pub const SEPARATOR: char = '+';
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Modifier {
     pub name: String,
-    /// DirectInput instance GUID of the device (keyboard: `KEYBOARD_GUID`).
+    /// DirectInput instance GUID of the device (keyboard: `KEYBOARD_GUID`, mouse: `MOUSE_GUID`).
     pub device_id: String,
     /// `button` or `key`.
     pub input_type: String,
     pub input_id: String,
+    /// The input also works as itself: its bindings run and other programs get it (see the
+    /// module docs); off (the default) blocks it.
+    pub pass_through: bool,
 }
 
 impl Modifier {
@@ -208,6 +215,17 @@ impl Profile {
                 m.device_id = device_id.into();
                 m.input_type = input_type.into();
                 m.input_id = input_id.into();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Lets a modifier's input through (or blocks it, see [`Modifier::pass_through`]).
+    pub fn set_modifier_pass_through(&mut self, name: &str, on: bool) -> bool {
+        match self.modifiers.iter_mut().find(|m| m.name == name) {
+            Some(m) => {
+                m.pass_through = on;
                 true
             }
             None => false,

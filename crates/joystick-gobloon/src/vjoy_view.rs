@@ -97,6 +97,12 @@ impl VJoyView {
         }
     }
 
+    /// A device or gamepad is under test: held by the tester.
+    pub fn testing(&self) -> bool {
+        self.test.as_ref().is_some_and(|t| t.device.is_some())
+            || self.pad_test.as_ref().is_some_and(|t| t.device.is_some())
+    }
+
     /// Lets go of the device (and gamepad) under test; the testers start over from neutral
     /// values.
     pub fn release(&mut self) {

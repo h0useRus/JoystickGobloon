@@ -303,7 +303,7 @@ impl super::Desktop for Desktop {
         use gob_uinput::access;
         let hidden = access::hidden_rules(&gob_hide::closed_sticks());
         let mut files = Vec::new();
-        if !std::path::Path::new(access::RULE_PATH).exists() {
+        if !access::rule_installed() {
             files.push((access::RULE_PATH, access::RULE));
         }
         if !hidden.is_empty() || std::path::Path::new(access::HIDDEN_RULE_PATH).exists() {

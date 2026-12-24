@@ -1117,3 +1117,68 @@ fn logical_device_macro_steps_round_trip() {
         })
     );
 }
+
+#[test]
+fn press_pattern_round_trips() {
+    let mut p = sample();
+    assert!(!p.needs_own_format());
+    let root = p.bind(DEV, "button", "4", "Default");
+    let pattern = p
+        .add_child(
+            &root,
+            "actions",
+            gob_core::Action::new(&NewAction::PressPattern),
+        )
+        .unwrap();
+    let mut lanes = Vec::new();
+    for group in ["single-actions", "double-actions", "long-actions"] {
+        lanes.push(
+            p.add_child(
+                &pattern,
+                group,
+                gob_core::Action::new(&NewAction::Description),
+            )
+            .unwrap(),
+        );
+    }
+    p.action_mut(&pattern)
+        .unwrap()
+        .set("double-window", "float", "0.25");
+    assert!(p.needs_own_format(), "Gremlin has no press patterns");
+
+    let xml = gob_gremlin::to_string(&p);
+    assert!(xml.contains(r#"type="press-pattern""#), "{xml}");
+    let back = reload(&p);
+    assert_eq!(
+        back.action(&pattern).unwrap().kind(),
+        ActionKind::PressPattern {
+            single: vec![lanes[0].as_str()],
+            double: vec![lanes[1].as_str()],
+            long: vec![lanes[2].as_str()],
+            long_threshold: 0.5,
+            double_window: 0.25,
+        }
+    );
+    assert_eq!(gob_gremlin::to_string(&back), xml, "saved again unchanged");
+}
+
+#[test]
+fn mode_colors_round_trip() {
+    let mut p = sample();
+    assert!(!p.needs_own_format());
+    assert!(p.set_mode_color("Combat", Some([0x5A, 0xA9, 0xFF])));
+    assert!(!p.set_mode_color("Nowhere", Some([0, 0, 0])));
+    assert!(p.needs_own_format(), "Gremlin has no mode colours");
+
+    let xml = gob_gremlin::to_string(&p);
+    assert!(xml.contains(r##"color="#5AA9FF""##), "{xml}");
+    let back = reload(&p);
+    let combat = back.modes.iter().find(|m| m.name == "Combat").unwrap();
+    assert_eq!(combat.color, Some([0x5A, 0xA9, 0xFF]));
+    assert_eq!(combat.parent.as_deref(), Some("Default"));
+    assert_eq!(gob_gremlin::to_string(&back), xml, "saved again unchanged");
+
+    let mut p = back;
+    assert!(p.set_mode_color("Combat", None));
+    assert!(!gob_gremlin::to_string(&p).contains("color="));
+}

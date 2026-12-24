@@ -40,6 +40,9 @@ pub struct JoystickGobloonApp {
     profile: Option<LoadedProfile>,
     logo: egui::TextureHandle,
     input: gob_input::InputService,
+    /// Device plugin loads ([`crate::mapping::plugins_loaded`]) when their extra buttons were
+    /// last given to the input service.
+    hid_rules_seen: Option<u64>,
     devices_view: DevicesView,
     substitute: Option<SubstituteDialog>,
     wizard: Option<crate::wizard_view::Wizard>,
@@ -118,6 +121,7 @@ pub struct JoystickGobloonApp {
     held_back: Option<std::sync::mpsc::Receiver<Vec<Process>>>,
     /// Win+Alt+Z keep alive (Settings > General); `None` if its thread did not start.
     keep_alive: Option<crate::keep_alive::KeepAlive>,
+    profile_shortcut: Option<crate::profile_shortcut::ProfileShortcut>,
     /// Activated with unsaved changes while programs have profiles: ask to save first.
     ask_switch_unsaved: bool,
     /// The program (its Applications entry's path) whose waiting switch the user put off (no
@@ -325,6 +329,10 @@ impl JoystickGobloonApp {
         };
         let activation = Activation::new(input.handle(), cc.egui_ctx.clone());
         let keep_alive = crate::keep_alive::KeepAlive::start(cc.egui_ctx.clone());
+        let profile_shortcut = crate::profile_shortcut::ProfileShortcut::start(
+            activation.clone(),
+            cc.egui_ctx.clone(),
+        );
         let mut app = Self {
             i18n,
             settings,
@@ -335,6 +343,7 @@ impl JoystickGobloonApp {
             profile: None,
             logo,
             input,
+            hid_rules_seen: None,
             devices_view: DevicesView::default(),
             substitute: None,
             wizard: None,
@@ -358,6 +367,7 @@ impl JoystickGobloonApp {
             overlay: crate::overlay::Overlay::new(),
             activation,
             keep_alive,
+            profile_shortcut,
             was_active: false,
             switching: false,
             switcher: Default::default(),
@@ -552,6 +562,18 @@ impl JoystickGobloonApp {
     /// profile runs: it reloads, so voice-input and send-osc actions follow at once and the
     /// speech model is freed; other changes wait for the next start (a reload releases what
     /// the profile holds down).
+    /// Gives the input service the extra buttons of the device plugins (raw HID bits such as a
+    /// grip's mode switch), at start and whenever the plugins load again.
+    fn set_hid_rules(&mut self) {
+        let loaded = crate::mapping::plugins_loaded();
+        if !gob_input::reads_hid_buttons() || self.hid_rules_seen == Some(loaded) {
+            return;
+        }
+        self.hid_rules_seen = Some(loaded);
+        let rules = gob_devices::catalog::hid_rules(&crate::mapping::plugin_dirs());
+        self.input.set_hid_rules(rules);
+    }
+
     fn set_services(&mut self) {
         let services = gob_engine::Services {
             voice: crate::voice::config(&self.settings),
@@ -2639,6 +2661,7 @@ impl JoystickGobloonApp {
         self.devices_view.voice_on = self.settings.voice_on;
         self.devices_view.osc_on = self.settings.osc_on;
         self.devices_view.monotonic_curves = self.settings.monotonic_curves;
+        self.devices_view.lane_editor = self.settings.lane_editor;
         self.devices_view.curve_right_click_invert = self.settings.curve_right_click_invert;
         if self.devices_view.curve_presets != self.settings.curve_presets {
             self.devices_view
@@ -2860,6 +2883,7 @@ impl eframe::App for JoystickGobloonApp {
         );
         self.sync_activation();
         self.release_unseen(ctx);
+        self.set_hid_rules();
         // Placing the overlay ends when its tab is not shown: another page, or the window
         // hidden or minimized (otherwise it would stay on screen catching clicks).
         let minimized = ctx.input(|i| i.viewport().minimized).unwrap_or(false);
@@ -2979,6 +3003,22 @@ impl eframe::App for JoystickGobloonApp {
                 self.settings.keep_alive_front,
                 &self.settings.keep_alive_keys,
             );
+        }
+        let mut start = false;
+        if let Some(s) = &mut self.profile_shortcut {
+            s.set_tester(self.vjoy_view.testing());
+            start = s.take_start() && !self.activation.is_active();
+            s.configure(
+                self.settings.profile_shortcut,
+                !crate::key_capture::recording(ctx),
+                &self.settings.profile_shortcut_keys,
+            );
+            if s.take_stopped() {
+                self.status = self.i18n.tr("status-stopped");
+            }
+        }
+        if start {
+            self.toggle_runner(ctx);
         }
         if let Some(on) = self.keep_alive.as_mut().and_then(|k| k.changed()) {
             self.status = self.i18n.tr(if on {
@@ -3507,10 +3547,13 @@ impl eframe::App for JoystickGobloonApp {
         }
         if let (true, Some(loaded)) = (self.show_modifiers, &self.profile) {
             let mut open = true;
-            let devices = self.input.devices();
-            let ops =
-                self.modifiers_window
-                    .show(ctx, &self.i18n, &loaded.profile, &devices, &mut open);
+            let ops = self.modifiers_window.show(
+                ctx,
+                &self.i18n,
+                &loaded.profile,
+                &self.input,
+                &mut open,
+            );
             self.show_modifiers = open;
             if !ops.is_empty()
                 && let Some(loaded) = &mut self.profile

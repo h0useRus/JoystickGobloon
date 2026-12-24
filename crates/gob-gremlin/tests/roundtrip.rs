@@ -291,6 +291,7 @@ fn modifiers_and_layers_round_trip() {
             device_id: "{DEV-A}".into(),
             input_type: "button".into(),
             input_id: button.into(),
+            pass_through: name == "M2",
         }));
     }
     p.bind("{DEV-B}", "button", "4", "Default");
@@ -306,6 +307,9 @@ fn modifiers_and_layers_round_trip() {
             r#"<modifier name="M1" device-id="{DEV-A}" input-type="button" input-id="2"/>"#
         )
     );
+    assert!(written.contains(
+        r#"<modifier name="M2" device-id="{DEV-A}" input-type="button" input-id="3" pass-through="true"/>"#
+    ));
     assert!(written.contains(r#"<action-configuration layer="M1+M2">"#));
     assert!(written.contains(r#"<action-configuration send-state="true">"#));
     assert!(
@@ -420,6 +424,7 @@ fn format_headers() {
         device_id: "{DEV-A}".into(),
         input_type: "button".into(),
         input_id: "2".into(),
+        pass_through: false,
     });
     assert!(gob_gremlin::to_string(&p).contains(r#"<profile app="Gobloon" version="1">"#));
     assert_eq!(
@@ -540,4 +545,50 @@ fn gremlin_ex_profiles_are_refused() {
         Err(gob_gremlin::Error::GremlinEx(_))
     ));
     assert!(gob_gremlin::from_str(SAMPLE).is_ok());
+}
+
+/// Every binding of the sample and the local profiles reads as lanes or as custom without
+/// panicking, and reading changes nothing.
+#[test]
+fn every_binding_classifies() {
+    use gob_core::lanes::{LaneView, Shape, classify};
+    let mut texts = vec![SAMPLE.to_string()];
+    if let Ok(entries) = std::fs::read_dir(LOCAL_DIR) {
+        texts.extend(
+            entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "xml"))
+                .map(|p| std::fs::read_to_string(p).unwrap()),
+        );
+    }
+    for text in texts {
+        let p = gob_gremlin::from_str(&text).unwrap();
+        let before = gob_gremlin::to_string(&p);
+        let (mut lanes, mut custom) = (0, 0);
+        for b in &p.inputs {
+            let shape = match b.input_type.as_str() {
+                "button" | "key" => Shape::Button,
+                "axis" | "hat" => Shape::Value,
+                _ => Shape::Once,
+            };
+            for c in &b.configs {
+                match classify(&p, &c.root_action, shape) {
+                    LaneView::Lanes { .. } => lanes += 1,
+                    LaneView::Custom => custom += 1,
+                }
+                // What the editor offers to fit does fit afterwards.
+                if gob_core::lanes::can_fit(&p, &c.root_action) {
+                    let mut fitted = p.clone();
+                    assert!(fitted.fit_lanes(&c.root_action));
+                    assert!(matches!(
+                        classify(&fitted, &c.root_action, shape),
+                        LaneView::Lanes { .. }
+                    ));
+                }
+            }
+        }
+        assert!(lanes + custom > 0 || p.inputs.is_empty());
+        assert_eq!(gob_gremlin::to_string(&p), before);
+    }
 }

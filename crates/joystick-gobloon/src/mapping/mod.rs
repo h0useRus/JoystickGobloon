@@ -30,6 +30,12 @@ mod tests;
 
 use dialogs::{CopyControls, NewDevice};
 use store::Store;
+pub use store::loaded as plugins_loaded;
+
+/// The folders device plugins load from, in order.
+pub fn plugin_dirs() -> Vec<std::path::PathBuf> {
+    store::folders().0
+}
 
 pub use gob_devices::draw::HAT_PARTS;
 /// How far around a button (a share of the picture's width) "Make it a hat" takes buttons in.

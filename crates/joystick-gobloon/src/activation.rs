@@ -31,6 +31,8 @@ pub enum Job {
     Switch,
     /// Activate from the tray menu.
     Tray,
+    /// Activate by the profile shortcut (Settings > General).
+    Shortcut,
     /// Activate because a program with a profile started.
     Program,
 }

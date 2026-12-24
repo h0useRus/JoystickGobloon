@@ -18,11 +18,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use evdev::{ABS_CNT, Bits, Caps, EV_ABS, EV_KEY, EV_SYN, KEY_CNT, Node, SYN_DROPPED, SYN_REPORT};
+use evdev::{
+    ABS_CNT, Bits, Caps, EV_ABS, EV_KEY, EV_REL, EV_SYN, KEY_CNT, Node, SYN_DROPPED, SYN_REPORT,
+};
 
 use super::Buffered;
 use super::{format_guid, normalize_axis};
-use crate::{AXIS_SLOTS, Calibration, Calibrations, DeviceInfo, DeviceState};
+use crate::{AXIS_SLOTS, Calibration, Calibrations, DeviceInfo, DeviceState, HidButton, HidRule};
 
 /// Event mode: devices are also read this often without new events, as a fallback.
 const EVENT_TIMEOUT: Duration = Duration::from_millis(20);
@@ -39,6 +41,8 @@ const EVDEV_MAX_BUTTONS: usize = 80;
 const RAW_RETRY: Duration = Duration::from_secs(2);
 
 const BTN_MOUSE: usize = 0x110;
+/// `BTN_0`: the first button of a device that is neither a mouse, joystick nor gamepad.
+const BTN_MISC: usize = 0x100;
 const BTN_JOYSTICK: usize = 0x120;
 /// End of the joystick and gamepad buttons (`BTN_DIGI`).
 const BTN_DIGI: usize = 0x140;
@@ -53,6 +57,16 @@ const ABS_HAT3Y: usize = 0x17;
 /// First multi-touch axis; it and everything after it are not joystick axes.
 const ABS_MT_SLOT: usize = 0x2f;
 const INPUT_PROP_ACCELEROMETER: usize = 0x06;
+const REL_X: usize = 0x00;
+const REL_Z: usize = 0x02;
+/// Relative axes read as a multi-axis controller's axes: X, Y, Z, Rx, Ry, Rz (codes = slots).
+const REL_AXES: usize = 6;
+/// How far a multi-axis controller (3D mouse) reports its cap pushed or turned, either way.
+const REL_RANGE: i32 = 350;
+/// A multi-axis controller sends its axes many times a second while the cap is off center, and
+/// nothing for an axis back at 0 (evdev drops relative events of 0): an axis quiet this long is
+/// centered.
+const REL_IDLE: Duration = Duration::from_millis(100);
 
 pub(crate) struct Platform {
     /// The "no access" warning is logged once.
@@ -76,6 +90,7 @@ impl super::Backend for Platform {
     type Found = Found;
     type Device = Device;
     const EXCLUSIVE: bool = true;
+    const HID_BUTTONS: bool = true;
 
     fn new() -> Option<Self> {
         Some(Self {
@@ -127,8 +142,8 @@ impl super::Backend for Platform {
         found
     }
 
-    fn open(&self, found: &Found, events: bool) -> Option<Device> {
-        match Device::open(found, events) {
+    fn open(&self, found: &Found, events: bool, rules: &[HidRule]) -> Option<Device> {
+        match Device::open(found, events, rules) {
             Ok(dev) => Some(dev),
             Err(e) => {
                 log::warn!("{}: {e}", found.path.display());
@@ -163,8 +178,8 @@ impl super::Backend for Platform {
 }
 
 /// Whether the capabilities are a joystick's, gamepad's, wheel's or pedals' (after udev's
-/// `input_id`): joystick buttons, or joystick axes without being a mouse, touch surface, pen or
-/// motion sensor.
+/// `input_id`) or a multi-axis controller's (3D mouse: relative X, Y and Z): joystick buttons,
+/// or joystick axes without being a mouse, touch surface, pen or motion sensor.
 fn is_joystick(caps: &Caps) -> bool {
     let joy_buttons = caps.keys.any(BTN_JOYSTICK..BTN_DIGI)
         || caps.keys.any(BTN_TRIGGER_HAPPY..BTN_TRIGGER_HAPPY + 40);
@@ -173,8 +188,22 @@ fn is_joystick(caps: &Caps) -> bool {
         .iter()
         .any(|&b| caps.keys.has(b))
         || caps.abs.any(ABS_MT_SLOT..ABS_CNT)
-        || (caps.keys.has(BTN_MOUSE) && !joy_buttons);
-    !caps.props.has(INPUT_PROP_ACCELEROMETER) && !pointer && (joy_buttons || joy_axes)
+        || (caps.keys.has(BTN_MOUSE) && !joy_buttons && !is_multi_axis_with_buttons(caps));
+    !caps.props.has(INPUT_PROP_ACCELEROMETER)
+        && !pointer
+        && (joy_buttons || joy_axes || is_multi_axis(caps))
+}
+
+/// Relative X, Y and Z: a multi-axis controller (3D mouse), whose axes tell how far its cap is
+/// pushed. A mouse has no relative Z (and has mouse buttons).
+fn is_multi_axis(caps: &Caps) -> bool {
+    caps.events.has(EV_REL.into()) && (REL_X..=REL_Z).all(|c| caps.rel.has(c))
+}
+
+/// A multi-axis controller with its own buttons (`BTN_0`..). The kernel numbers its 17th
+/// button and on from `BTN_LEFT`, so such a one with many buttons is no mouse for having those.
+pub(super) fn is_multi_axis_with_buttons(caps: &Caps) -> bool {
+    is_multi_axis(caps) && caps.keys.has(BTN_MISC)
 }
 
 /// What identifies a device across restarts: its serial number, or where it is plugged in, and
@@ -403,30 +432,80 @@ fn hidraw_path(event_node: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Buttons to read from the raw HID node because evdev has fewer: where they sit in the input
-/// reports and how many there are (the highest button number).
+/// Buttons to read from the raw HID node: all of them because evdev has fewer, or only the
+/// extra ones of a device plugin ([`HidButton`]). Where they sit in the input reports and how
+/// many there are (the highest button number).
 struct RawPlan {
     path: PathBuf,
     layout: hid::Layout,
+    /// Every button comes from the raw reports, evdev's are ignored.
+    all: bool,
     count: usize,
 }
 
 impl RawPlan {
     /// A plan when evdev got the kernel's most buttons and the report descriptor of `hidraw`
-    /// declares more.
-    fn new(hidraw: &str, evdev_buttons: usize) -> Option<Self> {
-        if hidraw.is_empty() || evdev_buttons < EVDEV_MAX_BUTTONS {
+    /// declares more, or when the device has `extra` buttons.
+    fn new(hidraw: &str, evdev_buttons: usize, extra: &[HidButton]) -> Option<Self> {
+        if hidraw.is_empty() || (evdev_buttons < EVDEV_MAX_BUTTONS && extra.is_empty()) {
             return None;
         }
         let path = PathBuf::from(hidraw);
-        let mut layout = hid::buttons(&hid::descriptor(&path)?);
+        Self::with(
+            path.clone(),
+            hid::buttons(&hid::descriptor(&path)?),
+            evdev_buttons,
+            extra,
+        )
+    }
+
+    /// The plan for a device whose report descriptor declares `layout`.
+    fn with(
+        path: PathBuf,
+        mut layout: hid::Layout,
+        evdev_buttons: usize,
+        extra: &[HidButton],
+    ) -> Option<Self> {
         layout
             .buttons
             .retain(|b| usize::from(b.usage) <= MAX_BUTTONS);
-        let count = layout.buttons.iter().map(|b| usize::from(b.usage)).max()?;
-        (count > evdev_buttons).then_some(Self {
+        let declared = layout.buttons.iter().map(|b| usize::from(b.usage)).max();
+        let all = evdev_buttons >= EVDEV_MAX_BUTTONS && declared.is_some_and(|d| d > evdev_buttons);
+        let own = if all {
+            declared.unwrap_or(0)
+        } else {
+            layout.buttons.clear();
+            layout.reports.clear();
+            evdev_buttons
+        };
+        // An extra button on one of the device's own would fight it.
+        let extra: Vec<HidButton> = extra
+            .iter()
+            .filter(|b| {
+                let fits = (own + 1..=MAX_BUTTONS).contains(&usize::from(b.button));
+                if !fits {
+                    log::warn!(
+                        "{}: extra button {} is not above the device's {own} buttons",
+                        path.display(),
+                        b.button
+                    );
+                }
+                fits
+            })
+            .cloned()
+            .collect();
+        if !all && extra.is_empty() {
+            return None;
+        }
+        layout.add_extra(&extra);
+        let count = extra
+            .iter()
+            .map(|b| usize::from(b.button))
+            .fold(own, usize::max);
+        Some(Self {
             path,
             layout,
+            all,
             count,
         })
     }
@@ -442,6 +521,76 @@ struct AxisMap {
     slot: usize,
     min: i32,
     max: i32,
+}
+
+/// A multi-axis controller's relative axes (code = slot), whose values are how far the cap is
+/// pushed or turned. evdev passes on no 0, so an axis is centered when its group (move: X, Y, Z;
+/// turn: Rx, Ry, Rz) comes in a report without it, or when it stays quiet for [`REL_IDLE`].
+#[derive(Debug, Clone, Default)]
+struct Relative {
+    /// Read as an axis.
+    axes: [bool; REL_AXES],
+    /// When an axis off center last had an event.
+    moved: [Option<Instant>; REL_AXES],
+    /// Had an event in the current report.
+    seen: [bool; REL_AXES],
+}
+
+impl Relative {
+    /// The relative axes of a multi-axis controller whose slots no absolute axis takes.
+    fn new(caps: &Caps, taken: &[usize]) -> Self {
+        let mut rel = Self::default();
+        if is_multi_axis(caps) {
+            for (code, on) in rel.axes.iter_mut().enumerate() {
+                *on = caps.rel.has(code) && !taken.contains(&code);
+            }
+        }
+        rel
+    }
+
+    fn slots(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..REL_AXES).filter(|&c| self.axes[c])
+    }
+
+    /// An event of `code`: whether it is an axis (its slot is the code).
+    fn event(&mut self, code: usize, value: i32, now: Instant) -> bool {
+        if !self.axes.get(code).copied().unwrap_or(false) {
+            return false;
+        }
+        self.seen[code] = true;
+        self.moved[code] = (value != 0).then_some(now);
+        true
+    }
+
+    /// End of a report: the axes to center (bit = slot), those off center whose group came
+    /// without them.
+    fn end_report(&mut self) -> u8 {
+        let mut center = 0;
+        for group in [0..3, 3..REL_AXES] {
+            if !self.seen[group.clone()].contains(&true) {
+                continue;
+            }
+            for c in group {
+                if !self.seen[c] && self.moved[c].take().is_some() {
+                    center |= 1 << c;
+                }
+            }
+        }
+        self.seen = [false; REL_AXES];
+        center
+    }
+
+    /// The axes to center (bit = slot): off center and quiet for [`REL_IDLE`].
+    fn idle(&mut self, now: Instant) -> u8 {
+        let mut center = 0;
+        for (c, moved) in self.moved.iter_mut().enumerate() {
+            if moved.is_some_and(|at| now.saturating_duration_since(at) >= REL_IDLE) {
+                *moved = None;
+                center |= 1 << c;
+            }
+        }
+        center
+    }
 }
 
 /// One hat: its axis codes' ranges and current values.
@@ -471,13 +620,20 @@ pub(crate) struct Device {
     /// Button index per key event code (`u8::MAX`: not a button).
     buttons: Vec<u8>,
     hats: [Hat; MAX_HATS],
+    /// A multi-axis controller's relative axes.
+    rel: Relative,
+    /// When the events being applied were read.
+    now: Instant,
     events: bool,
     /// Events were lost (`SYN_DROPPED`): read the whole state after this report.
     dropped: bool,
     /// Grabbed (`EVIOCGRAB`): only this process gets its events.
     grabbed: bool,
-    /// Buttons come from the raw HID node (the device has more than evdev passes on).
+    /// Buttons come from the raw HID node (the device has more than evdev passes on, or extra
+    /// ones).
     raw: Option<hid::Raw>,
+    /// The extra buttons it was opened with.
+    hid_buttons: Vec<HidButton>,
     /// The raw HID node could not be opened yet (no access): tried again every [`RAW_RETRY`].
     raw_pending: Option<(RawPlan, Instant)>,
 }
@@ -491,7 +647,7 @@ fn raw_changed(path: &str, opened: bool) -> bool {
 }
 
 impl Device {
-    fn open(found: &Found, events: bool) -> io::Result<Self> {
+    fn open(found: &Found, events: bool, rules: &[HidRule]) -> io::Result<Self> {
         let node = Node::open(&found.path)?;
         let caps = node.caps();
         let codes = button_codes(&caps.keys);
@@ -505,6 +661,8 @@ impl Device {
                 axes[code] = Some(AxisMap { slot, min, max });
             }
         }
+        let abs_slots: Vec<usize> = axes.iter().flatten().map(|a| a.slot).collect();
+        let rel = Relative::new(&caps, &abs_slots);
         let hat_count = hat_count(&caps.abs);
         let mut hats = [Hat::default(); MAX_HATS];
         for (n, hat) in hats.iter_mut().enumerate().take(hat_count) {
@@ -515,10 +673,16 @@ impl Device {
             }
         }
         let [_, vendor_id, product_id, _] = node.id();
-        let mut slots: Vec<u8> = axes.iter().flatten().map(|a| a.slot as u8 + 1).collect();
+        let mut slots: Vec<u8> = abs_slots
+            .iter()
+            .chain(&rel.slots().collect::<Vec<_>>())
+            .map(|&s| s as u8 + 1)
+            .collect();
         slots.sort_unstable();
         let hid_path = hidraw_path(&found.path);
-        let (raw, raw_pending) = match RawPlan::new(&hid_path, codes.len()) {
+        let name = usb_product(&found.path).unwrap_or_else(|| node.name());
+        let hid_buttons = crate::buttons_for(rules, vendor_id, product_id, &name).to_vec();
+        let (raw, raw_pending) = match RawPlan::new(&hid_path, codes.len(), &hid_buttons) {
             Some(plan) => match plan.open() {
                 Ok(raw) => {
                     if raw_changed(&hid_path, true) {
@@ -528,7 +692,7 @@ impl Device {
                             plan.count
                         );
                     }
-                    (Some((raw, plan.count)), None)
+                    (Some((raw, plan.count, plan.all)), None)
                 }
                 Err(e) => {
                     if raw_changed(&hid_path, false) {
@@ -544,17 +708,17 @@ impl Device {
             },
             None => (None, None),
         };
-        if raw.is_some() {
+        if raw.as_ref().is_some_and(|(_, _, all)| *all) {
             // Every button comes from the raw reports; evdev's key events are ignored.
             buttons.fill(u8::MAX);
         }
         let info = DeviceInfo {
             guid: found.guid.clone(),
-            name: usb_product(&found.path).unwrap_or_else(|| node.name()),
+            name,
             vendor_id,
             product_id,
             axes: slots,
-            buttons: raw.as_ref().map_or(codes.len(), |(_, n)| *n),
+            buttons: raw.as_ref().map_or(codes.len(), |(_, n, _)| *n),
             hats: hat_count,
             hid_path,
             own: keyboard::is_own(&node),
@@ -571,10 +735,13 @@ impl Device {
             axes,
             buttons,
             hats,
+            rel,
+            now: Instant::now(),
             events,
             dropped: false,
             grabbed: false,
-            raw: raw.map(|(r, _)| r),
+            raw: raw.map(|(r, _, _)| r),
+            hid_buttons,
             raw_pending,
         };
         dev.sync();
@@ -645,7 +812,7 @@ impl Device {
         let Ok(raw) = plan.open() else {
             return;
         };
-        let count = plan.count;
+        let (count, all) = (plan.count, plan.all);
         if raw_changed(&plan.path.to_string_lossy(), true) {
             log::info!(
                 "{}: {count} buttons read from {}",
@@ -655,7 +822,9 @@ impl Device {
         }
         self.raw_pending = None;
         self.raw = Some(raw);
-        self.buttons.fill(u8::MAX);
+        if all {
+            self.buttons.fill(u8::MAX);
+        }
         for s in [&mut self.state, &mut self.previous] {
             s.info.buttons = count;
             s.info.unread_buttons = 0;
@@ -672,6 +841,22 @@ impl Device {
             Some(c) => c.apply(raw),
             None => normalize_axis(raw),
         };
+    }
+
+    /// Relative axes to center (bit = slot).
+    fn center_rel(&mut self, slots: u8) {
+        for slot in (0..REL_AXES).filter(|s| slots & (1 << s) != 0) {
+            self.set_rel(slot, 0);
+        }
+    }
+
+    fn set_rel(&mut self, slot: usize, value: i32) {
+        let axis = AxisMap {
+            slot,
+            min: -REL_RANGE,
+            max: REL_RANGE,
+        };
+        self.set_axis(axis, value);
     }
 
     /// An axis or hat axis value; hats take effect at the end of the report.
@@ -707,8 +892,12 @@ impl Device {
             EV_SYN if event.code == SYN_DROPPED => self.dropped = true,
             EV_SYN if event.code == SYN_REPORT => {
                 if std::mem::take(&mut self.dropped) {
+                    // What came before the loss tells nothing about the next report.
+                    self.rel.seen = [false; REL_AXES];
                     self.sync();
                 } else {
+                    let center = self.rel.end_report();
+                    self.center_rel(center);
                     self.end_report(emit);
                 }
             }
@@ -720,6 +909,9 @@ impl Device {
                 self.set_button(usize::from(i), event.value != 0, emit);
             }
             EV_ABS => self.set_abs(code, event.value),
+            EV_REL if self.rel.event(code, event.value, self.now) => {
+                self.set_rel(code, event.value);
+            }
             _ => {}
         }
     }
@@ -751,6 +943,10 @@ impl super::Device for Device {
         &self.state
     }
 
+    fn hid_buttons(&self) -> &[HidButton] {
+        &self.hid_buttons
+    }
+
     fn previous(&self) -> &DeviceState {
         &self.previous
     }
@@ -767,6 +963,7 @@ impl super::Device for Device {
     /// as they come (so short presses are kept); in polling mode the caller's diff finds them.
     fn read(&mut self, emit: &mut dyn FnMut(Buffered)) -> bool {
         self.previous.copy_readings(&self.state);
+        self.now = Instant::now();
         // SAFETY: `input_event` is plain data; all zeroes is a valid value.
         let mut buf: [evdev::Event; 64] = unsafe { std::mem::zeroed() };
         loop {
@@ -793,6 +990,8 @@ impl super::Device for Device {
             }
             None => self.retry_raw(),
         }
+        let quiet = self.rel.idle(self.now);
+        self.center_rel(quiet);
         if self.events {
             // Already sent: the diff must not send these again.
             self.previous.buttons.clone_from(&self.state.buttons);

@@ -27,6 +27,7 @@ pub const ACCESS_RULE_PATH: &str = "/run/udev/rules.d/70-system-gobloon-access.r
 pub const ACCESS_RULE: &str = "\
 # SystemGobloon: the user at the seat may read game controllers (written by the service).
 SUBSYSTEM==\"input\", KERNEL==\"event*\", ENV{ID_INPUT_JOYSTICK}==\"1\", TAG+=\"uaccess\"
+SUBSYSTEM==\"input\", KERNEL==\"event*\", ATTRS{capabilities/rel}==\"3f\", TAG+=\"uaccess\"
 ";
 
 /// Writes [`ACCESS_RULE`] to `path`; whether it changed (udev must then apply it).

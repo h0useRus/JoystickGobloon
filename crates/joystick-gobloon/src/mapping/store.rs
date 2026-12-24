@@ -6,6 +6,7 @@
 //! (edited by hand or by another copy of the program).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use gob_devices::edit::{self, NewDevice};
@@ -62,6 +63,15 @@ impl Snapshot {
     }
 }
 
+/// How often plugins were loaded (see [`loaded`]).
+static LOADED: AtomicU64 = AtomicU64::new(0);
+
+/// A number that changes whenever a [`Store`] loads the plugins (at start, after downloads and
+/// changes to their files).
+pub fn loaded() -> u64 {
+    LOADED.load(Ordering::Relaxed)
+}
+
 /// How many steps undo keeps.
 const UNDO_STEPS: usize = 100;
 
@@ -94,6 +104,7 @@ impl Store {
     pub fn reload(&mut self) {
         self.downloads = super::download::downloaded();
         self.catalog = Catalog::load(&self.dirs);
+        LOADED.fetch_add(1, Ordering::Relaxed);
         for (dir, e) in &self.catalog.errors {
             log::warn!("device plugin {}: {e}", dir.display());
         }
@@ -434,7 +445,7 @@ fn write_text(path: &Path, text: &str) -> Result<(), String> {
 }
 
 /// (folders to load from, folder changes go to).
-fn folders() -> (Vec<PathBuf>, PathBuf) {
+pub(super) fn folders() -> (Vec<PathBuf>, PathBuf) {
     let user = crate::settings::data_dir()
         .map(|d| d.join("devices"))
         .unwrap_or_else(|| PathBuf::from("devices"));

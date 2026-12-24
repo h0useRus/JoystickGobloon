@@ -780,6 +780,8 @@ fn finish_stop(engine: &mut Engine, out: &mut SystemOutput) {
 /// events (they write their outputs at once).
 fn feed_initial(engine: &mut Engine, out: &mut SystemOutput, initial: &[DeviceState]) {
     let now = Instant::now();
+    // Before the axes: a modifier held on the keyboard or the mouse chooses their layer.
+    seed_held(engine, gob_input::held_inputs());
     for d in initial.iter().filter(|d| !d.info.is_own()) {
         for (i, &b) in d.buttons.iter().enumerate() {
             let key = InputKey::new(&d.info.guid, InputKind::Button, i as u32 + 1);
@@ -792,6 +794,28 @@ fn feed_initial(engine: &mut Engine, out: &mut SystemOutput, initial: &[DeviceSt
         for &axis in &d.info.axes {
             let key = InputKey::new(&d.info.guid, InputKind::Axis, u32::from(axis));
             engine.process(&key, Value::Axis(d.axes[usize::from(axis) - 1]), now, out);
+        }
+    }
+}
+
+/// Records the keyboard keys and mouse buttons held while the profile starts, as
+/// [`feed_initial`] does for the controllers' buttons.
+fn seed_held(engine: &mut Engine, (keys, mouse): (Vec<(u16, bool)>, Vec<u8>)) {
+    let mut ids = DeviceIds::default();
+    let keys = keys
+        .into_iter()
+        .map(|(scan_code, extended)| InputEvent::Key {
+            scan_code,
+            extended,
+            pressed: true,
+        });
+    let mouse = mouse.into_iter().map(|button| InputEvent::Mouse {
+        button,
+        pressed: true,
+    });
+    for event in keys.chain(mouse) {
+        if let Some((key, value)) = convert(&mut ids, &event) {
+            engine.seed(&key, value);
         }
     }
 }
@@ -916,6 +940,7 @@ fn run(mut engine: Engine, mut out: SystemOutput, shared: &Threads, on_change: &
         .unwrap_or_else(|e| e.into_inner())
         .voice
         .clone();
+    let mut blocking = Blocking::default();
     while !stop.load(Ordering::Relaxed) {
         for mut r in reloads.try_iter() {
             let result = acquire(&r.engine, &mut out, virtual_devices.as_ref());
@@ -951,9 +976,11 @@ fn run(mut engine: Engine, mut out: SystemOutput, shared: &Threads, on_change: &
                 }
                 engine.take_logical_changed();
                 *logical.lock().unwrap_or_else(|e| e.into_inner()) = engine.logical_values();
+                blocking = Blocking::default();
                 on_change();
             }
         }
+        blocking.update(&engine);
         // Reloads wrote to the devices above.
         out.flush();
         if engine.animating() != fine {
@@ -1079,6 +1106,38 @@ fn on_voice(
     true
 }
 
+/// The keys and mouse buttons kept from other programs: the modifiers that block, while the
+/// profile runs and is not paused. Lifted when the engine thread ends.
+#[derive(Default)]
+struct Blocking {
+    /// Paused when the lists were last set; `None`: not set for this engine yet.
+    paused: Option<bool>,
+}
+
+impl Blocking {
+    fn update(&mut self, engine: &Engine) {
+        let paused = engine.is_paused();
+        if self.paused == Some(paused) {
+            return;
+        }
+        self.paused = Some(paused);
+        let (keys, mouse) = if paused {
+            Default::default()
+        } else {
+            engine.blocked_inputs()
+        };
+        gob_input::block_inputs(&keys, &mouse);
+    }
+}
+
+impl Drop for Blocking {
+    fn drop(&mut self) {
+        if self.paused.is_some() {
+            gob_input::block_inputs(&[], &[]);
+        }
+    }
+}
+
 /// Device ids of input events as the engine's keys take them, made once per device.
 #[derive(Default)]
 struct DeviceIds(FastMap<String, Arc<str>>);
@@ -1137,6 +1196,10 @@ fn convert(ids: &mut DeviceIds, event: &InputEvent) -> Option<(InputKey, Value)>
                 Value::Button(*pressed),
             )
         }
+        InputEvent::Mouse { button, pressed } => (
+            ids.key(gob_core::MOUSE_GUID, InputKind::Button, u32::from(*button)),
+            Value::Button(*pressed),
+        ),
         // OSC messages go to the engine by address (`Engine::osc`).
         InputEvent::Osc { .. } | InputEvent::DevicesChanged => return None,
     })

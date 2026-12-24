@@ -32,7 +32,7 @@ pub fn devices() -> Vec<DeviceInfo> {
     platform
         .attached()
         .iter()
-        .filter_map(|(_, found)| platform.open(found, false))
+        .filter_map(|(_, found)| platform.open(found, false, &[]))
         .map(|d| d.state().info.clone())
         .filter(|info| !info.is_own())
         .collect()

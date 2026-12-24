@@ -6,8 +6,9 @@ no macOS): plans/LINUX_PLAN.md. Plans and roadmaps live in plans/ (finished ones
 branch (16.x) - read it for behavior. Work on ONE crate per session.
 
 ## Layout
-- gob-ui + gob-i18n live in the shared repo h0useRus/gobloon-common-ui (also used by Keyboard Gobloon), taken by git tag
-  in `[workspace.dependencies]` (now `v0.11.0`); move the tag on purpose. Local work on both: clone it to
+- gob-ui + gob-i18n live in the shared repo h0useRus/gobloon-common-ui (also used by Keyboard Gobloon and other apps), an
+  independent library: `[workspace.dependencies]` follow its `main` branch, never a tag or pinned version; CI and releases
+  run `cargo update -p gob-ui -p gob-i18n` first (locally too, to take its latest). Local work on both: clone it to
   `..\gobloon-common-ui`, rename the gitignored `.cargo/config.toml.off` to `config.toml` (a `[patch]` to its crates by
   path) and back when done; Cargo.lock changes while it is on, don't commit that. Its gallery example
   (`cargo run -p gob-ui --example gallery` there) shows every widget. egui upgrades start there; both apps move together.
@@ -43,7 +44,7 @@ branch (16.x) - read it for behavior. Work on ONE crate per session.
   buffered buttons/hats; ids = DI instance GUIDs like Gremlin; links dinput8.lib/dxguid.lib statically (-bundle)
   for c_dfDIJoystick2; Xbox controllers (`IG_` in the path) are read through XInput in xinput.rs: LT=Z, RT=Rz,
   Guide = button 11), platform/linux/ = evdev (ids hash serial/phys, DirectInput axis slots, SDL button
-  order, keyboards -> set 1 scan codes; rescans every 2 s open only new or changed nodes (evdev.rs `NodeCache`:
+  order, keyboards -> set 1 scan codes, 3D mice (relative X/Y/Z, `Relative`) read as axes; rescans every 2 s open only new or changed nodes (evdev.rs `NodeCache`:
   closing an event node waits for an RCU grace period and stalled reads); hid.rs = buttons past evdev's 80 from hidraw (report descriptor,
   usage = button number; per-stick udev rule, `unread_buttons` until allowed); tests/uinput.rs = virtual
   devices, tests/uhid.rs = 128-button HID stick (needs the uhid module, not in WSL2), `check.ps1 --devices`),
@@ -51,7 +52,9 @@ branch (16.x) - read it for behavior. Work on ONE crate per session.
   + filter.rs: jitter threshold per axis (in `Calibration::jitter`) and button/hat debounce per device
   (`set_debounce`), applied in service.rs for every backend; the snapshot shows filtered values, `raw` stays as read
   + low-level keyboard hook (platform/windows/keyboard.rs) -> InputEvent::Key (no auto-repeat, injected keys ignored); keyboard bindings
-  use KEYBOARD_GUID, input type "key", id extended<<8|scan, and behave as buttons in the engine;
+  use KEYBOARD_GUID, input type "key", id extended<<8|scan, and behave as buttons in the engine; the same thread's mouse
+  hook (Linux: mice read with the keyboards) -> InputEvent::Mouse = MOUSE_GUID buttons, id `MouseButton::input_id`
+  (wheel = press + release); `block_inputs` swallows the keys/clicks of modifiers that block (Windows only, `can_block_inputs`);
   Linux `held_keys()` (keyboard.rs, keyboards kept open) = the only "keys held now" reader (engine + app)
 - crates/gob-vjoy    talks to the vJoy driver directly (direct.rs: device_NNN handles + IOCTLs, HID caps; no
   vJoyInterface.dll / vJoyConfig.exe); VJoy::acquire -> Device (reset+release on drop); axis slots 1..8 like
@@ -233,8 +236,8 @@ branch (16.x) - read it for behavior. Work on ONE crate per session.
 - Settings: TOML text in %APPDATA%\JoystickGobloon\settings.gob (old settings.toml is read once), programs of
   the Applications page in apps.gob next to it. If the exe's folder has its own settings.gob, that folder is
   used instead for settings, apps and the log (joystick-gobloon/src/settings.rs `data_dir`).
-- Messages: technical output (processing results, import/engine warnings, errors) goes to the log file
-  JoystickGobloon.log next to the settings via the `log` crate (English, not i18n; joystick-gobloon/src/logfile.rs).
+- Messages: technical output (processing results, import/engine warnings, errors) goes to the log: one file per
+  run in `logs/` next to the settings (`JoystickGobloon_<date>_<time>.log`, newest 10 kept) via the `log` crate (English, not i18n; joystick-gobloon/src/logfile.rs).
   Only warnings/errors that matter to a general user become dialogs (`JoystickGobloonApp::error` / `alerts`),
   translated; routine info goes to the status bar. No report/diagnostics windows.
   Log levels (Settings > General > Log level: All = debug+, Important = info+, Critical (default) = warn+;
@@ -276,7 +279,7 @@ branch (16.x) - read it for behavior. Work on ONE crate per session.
 - Never change the user's real HidHide/vJoy state in tests without asking.
 - No synthetic mouse clicks for GUI checks: other windows may overlap and receive them. Screenshot only, ask the user to click.
   Debug builds open a page at start with env `JOYSTICK_GOBLOON_START_PAGE` = hidhide (window) | modifiers (window) | modes (window) | apps | vjoy | viewer | viewer-window | calibration | scripts | game | wizard (new profile wizard) | switch-unsaved / switch-stopped (switching-by-program dialogs) | settings | general | about | lighting | panels | overlay (Settings > Overlay, placing it),
-  select an input with `JOYSTICK_GOBLOON_EXPAND` = axis1 | button3 | hat1 ... (script2 = the second script on the Scripts page), a tab with `JOYSTICK_GOBLOON_TAB` = keyboard | voice | osc | events | logical | game-wiring (Game page schematic; the table is its first tab),
+  select an input with `JOYSTICK_GOBLOON_EXPAND` = axis1 | button3 | hat1 ... (script2 = the second script on the Scripts page), a tab with `JOYSTICK_GOBLOON_TAB` = keyboard | mouse | voice | osc | events | logical | game-wiring (Game page schematic; the table is its first tab),
   `JOYSTICK_GOBLOON_GAME_IMPORT=1` takes the game's bindings into a profile without any on the Game page (debug only),
   `JOYSTICK_GOBLOON_GAME_DIALOG` = capture | conflict | choose | unmapped opens that dialog of the Game page with sample data,
   the first device's info window with `JOYSTICK_GOBLOON_INFO=1`, every input viewer view with `JOYSTICK_GOBLOON_VIEWER=all` (or a

@@ -10,6 +10,11 @@ use crate::xml::Element;
 /// Their input type is `key` and the input id `extended << 8 | scan code`.
 pub const KEYBOARD_GUID: &str = "6f1d2b61-d5a0-11cf-bfc7-444553540000";
 
+/// Device id of mouse bindings (DirectInput's `GUID_SysMouse`). Their input type is `button` and
+/// the input id the button's place in [`crate::MouseButton::ALL`] from 1
+/// ([`crate::MouseButton::input_id`]).
+pub const MOUSE_GUID: &str = "6f1d2b60-d5a0-11cf-bfc7-444553540000";
+
 /// Input id of a keyboard binding (Gremlin's encoding).
 pub fn key_input_id(key: crate::Key) -> u32 {
     (u32::from(key.extended) << 8) | u32::from(key.scan_code & 0xFF)

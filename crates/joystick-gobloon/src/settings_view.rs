@@ -436,6 +436,36 @@ fn general(
         .on_hover_text(i18n.tr("settings-warn-gremlin-tip"));
 
     ui.add_space(18.0);
+    section_title(
+        ui,
+        icon::KEYBOARD,
+        &i18n.tr("settings-group-profile-shortcut"),
+    );
+    let profile_shortcut = ui
+        .add(style::switch(
+            &mut settings.profile_shortcut,
+            i18n.tr("settings-profile-shortcut"),
+        ))
+        .on_hover_text(i18n.tr("settings-profile-shortcut-tip"));
+    let mut profile_shortcut_keys = false;
+    ui.add_enabled_ui(settings.profile_shortcut, |ui| {
+        ui.horizontal(|ui| {
+            let keys: Vec<gob_core::Key> = settings
+                .profile_shortcut_keys
+                .iter()
+                .map(|&c| crate::overlay::key_from_code(c))
+                .collect();
+            let id = ui.scope_id().with("profile-shortcut-keys");
+            if let Some(new) = crate::key_capture::keys_field(ui, id, &keys, i18n) {
+                settings.profile_shortcut_keys =
+                    new.into_iter().map(crate::overlay::key_code).collect();
+                profile_shortcut_keys = true;
+            }
+            ui.label(i18n.tr("settings-profile-shortcut-keys"));
+        });
+    });
+
+    ui.add_space(18.0);
     section_title(ui, icon::COFFEE, &i18n.tr("settings-group-keep-alive"));
     let keep_alive = ui
         .add(style::switch(
@@ -538,13 +568,15 @@ fn general(
         &gremlin,
         &keep_alive,
         &keep_alive_every,
+        &profile_shortcut,
     ]
     .iter()
     .any(|r| r.changed())
         || see_hidden.is_some_and(|r| r.changed())
         || keep_alive_front.is_some_and(|r| r.changed())
         || log_level
-        || keep_alive_keys;
+        || keep_alive_keys
+        || profile_shortcut_keys;
     if changed {
         settings.save();
     }
@@ -676,6 +708,16 @@ fn appearance(ui: &mut egui::Ui, i18n: &I18n, settings: &mut Settings) -> Option
         ))
         .on_hover_text(i18n.tr("settings-toolbar-labels-tip"));
     if labels.changed() {
+        settings.save();
+    }
+    ui.add_space(12.0);
+    let lanes = ui
+        .add(style::switch(
+            &mut settings.lane_editor,
+            i18n.tr("settings-lane-editor"),
+        ))
+        .on_hover_text(i18n.tr("settings-lane-editor-tip"));
+    if lanes.changed() {
         settings.save();
     }
     change

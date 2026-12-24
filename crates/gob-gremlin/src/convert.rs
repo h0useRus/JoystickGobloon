@@ -81,6 +81,7 @@ pub fn profile_from_element(root: &Element) -> Result<Profile, Error> {
                     .map(|m| Mode {
                         name: m.text(),
                         parent: m.attr("parent").map(String::from),
+                        color: m.attr("color").and_then(gob_core::parse_color),
                     })
                     .collect();
                 Section::Modes
@@ -94,6 +95,7 @@ pub fn profile_from_element(root: &Element) -> Result<Profile, Error> {
                             device_id: attr("device-id"),
                             input_type: attr("input-type"),
                             input_id: attr("input-id"),
+                            pass_through: m.attr("pass-through") == Some("true"),
                         }
                     })
                     .collect();
@@ -177,21 +179,29 @@ pub fn profile_to_element(p: &Profile) -> Element {
             Section::Modes => container(
                 "modes",
                 p.modes.iter().map(|m| {
-                    let el = Element::with_text("mode", &m.name);
-                    match &m.parent {
-                        Some(parent) => el.with_attr("parent", parent),
-                        None => el,
+                    let mut el = Element::with_text("mode", &m.name);
+                    if let Some(parent) = &m.parent {
+                        el = el.with_attr("parent", parent);
                     }
+                    if let Some(color) = m.color {
+                        el = el.with_attr("color", gob_core::format_color(color));
+                    }
+                    el
                 }),
             ),
             Section::Modifiers => container(
                 "modifiers",
                 p.modifiers.iter().map(|m| {
-                    Element::new("modifier")
+                    let el = Element::new("modifier")
                         .with_attr("name", &m.name)
                         .with_attr("device-id", &m.device_id)
                         .with_attr("input-type", &m.input_type)
-                        .with_attr("input-id", &m.input_id)
+                        .with_attr("input-id", &m.input_id);
+                    if m.pass_through {
+                        el.with_attr("pass-through", "true")
+                    } else {
+                        el
+                    }
                 }),
             ),
             Section::Scripts => p.scripts.clone(),

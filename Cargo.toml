@@ -10,7 +10,7 @@ license = "MIT"
 
 [workspace.dependencies]
 foldhash = "0.2"
-gob-i18n = { git = "https://github.com/h0useRus/gobloon-common-ui", tag = "v0.11.0" }
+gob-i18n = { git = "https://github.com/h0useRus/gobloon-common-ui", branch = "main" }
 gob-core = { path = "crates/gob-core" }
 gob-gremlin = { path = "crates/gob-gremlin" }
 quick-xml = "0.42"
@@ -23,7 +23,7 @@ gob-hidhide = { path = "crates/gob-hidhide" }
 gob-hide = { path = "crates/gob-hide" }
 gob-engine = { path = "crates/gob-engine" }
 gob-lighting = { path = "crates/gob-lighting" }
-gob-ui = { git = "https://github.com/h0useRus/gobloon-common-ui", tag = "v0.11.0" }
+gob-ui = { git = "https://github.com/h0useRus/gobloon-common-ui", branch = "main" }
 gob-system = { path = "crates/gob-system" }
 gob-voice = { path = "crates/gob-voice" }
 gob-script = { path = "crates/gob-script" }
@@ -60,3 +60,13 @@ vigem-client = "0.1.4"
 lto = true
 codegen-units = 1
 strip = true
+# Size first (26.3 -> 21.2 MB); the input -> engine -> virtual joystick path stays at full speed.
+# No panic = "abort": a panicking thread would take the app down and skip the vJoy release on drop.
+opt-level = "s"
+
+[profile.release.package]
+gob-core.opt-level = 3
+gob-input.opt-level = 3
+gob-engine.opt-level = 3
+gob-vjoy.opt-level = 3
+gob-virtual.opt-level = 3

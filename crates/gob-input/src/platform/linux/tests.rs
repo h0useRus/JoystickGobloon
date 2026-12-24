@@ -1,6 +1,5 @@
 use super::*;
 
-const BTN_MISC: usize = 0x100;
 const BTN_TRIGGER: usize = 0x120;
 const BTN_SOUTH: usize = 0x130;
 const BTN_LEFT: usize = 0x110;
@@ -22,8 +21,17 @@ fn caps(keys: &[usize], abs: &[usize]) -> Caps {
         events: Bits::of(&events),
         keys: Bits::of(keys),
         abs: Bits::of(abs),
+        rel: Bits::default(),
         props: Bits::default(),
     }
+}
+
+/// A device with relative axes `rel` (and buttons `keys`).
+fn rel_caps(keys: &[usize], rel: &[usize]) -> Caps {
+    let mut caps = caps(keys, &[]);
+    caps.events = Bits::of(&[EV_SYN.into(), EV_KEY.into(), EV_REL.into()]);
+    caps.rel = Bits::of(rel);
+    caps
 }
 
 #[test]
@@ -47,6 +55,47 @@ fn joysticks_and_not() {
     let mut motion = caps(&[], &[ABS_X, ABS_Y, 0x02]);
     motion.props = Bits::of(&[INPUT_PROP_ACCELEROMETER]);
     assert!(!is_joystick(&motion), "motion sensor");
+    assert!(
+        is_joystick(&rel_caps(&[BTN_MISC, BTN_MISC + 1], &[0, 1, 2, 3, 4, 5])),
+        "3D mouse"
+    );
+    assert!(
+        is_joystick(&rel_caps(
+            &(BTN_MISC..BTN_MISC + 20).collect::<Vec<_>>(),
+            &[0, 1, 2, 3, 4, 5]
+        )),
+        "3D mouse with 20 buttons (the 17th on is BTN_LEFT..)"
+    );
+    assert!(
+        !is_joystick(&rel_caps(&[BTN_LEFT], &[0, 1, 2, 8])),
+        "mouse with a tilt wheel"
+    );
+    assert!(!is_joystick(&rel_caps(&[], &[0, 1, 8])), "mouse");
+}
+
+#[test]
+fn relative_axes_center() {
+    let caps = rel_caps(&[BTN_MISC], &[0, 1, 2, 3, 4, 5]);
+    let mut rel = Relative::new(&caps, &[5]);
+    assert_eq!(rel.slots().collect::<Vec<_>>(), vec![0, 1, 2, 3, 4]);
+    assert!(
+        !rel.event(5, 10, Instant::now()),
+        "slot taken by an absolute axis"
+    );
+    assert!(!rel.event(8, 1, Instant::now()), "not an axis");
+    let t0 = Instant::now();
+    // Pushed along X and Y, then Y alone: X came back to 0.
+    assert!(rel.event(0, 200, t0) && rel.event(1, -50, t0));
+    assert_eq!(rel.end_report(), 0);
+    assert!(rel.event(1, -40, t0));
+    assert_eq!(rel.end_report(), 0b1);
+    // A turn report leaves the moves alone.
+    assert!(rel.event(3, 30, t0));
+    assert_eq!(rel.end_report(), 0);
+    // Let go: no more events, both center once quiet.
+    assert_eq!(rel.idle(t0 + REL_IDLE / 2), 0);
+    assert_eq!(rel.idle(t0 + REL_IDLE), 0b1010);
+    assert_eq!(rel.idle(t0 + REL_IDLE * 2), 0, "centered once");
 }
 
 #[test]
@@ -138,5 +187,41 @@ fn ids_are_stable_and_distinct() {
         identity("", "joystick-gobloon/joystick-2", "JoyGob 2"),
         identity("", "joystick-gobloon/joystick-2", "Gobloon Throttle"),
         "our devices keep their id when renamed"
+    );
+}
+
+/// A stick with 20 buttons evdev reads and a mode bit at the end of its 64-byte report 1.
+fn mode_stick() -> hid::Layout {
+    hid::Layout {
+        has_ids: true,
+        sizes: vec![(1, 63)],
+        ..hid::Layout::default()
+    }
+}
+
+fn mode_bit(button: u16) -> HidButton {
+    HidButton {
+        report: 1,
+        byte: 63,
+        mask: 0x02,
+        value: None,
+        button,
+    }
+}
+
+#[test]
+fn extra_buttons_read_beside_evdev() {
+    let path = PathBuf::from("/dev/hidraw9");
+    let plan = RawPlan::with(path.clone(), mode_stick(), 20, &[mode_bit(33)]).unwrap();
+    assert!(!plan.all, "evdev keeps its buttons");
+    assert_eq!(plan.count, 33);
+    assert_eq!(plan.layout.reports, vec![(1, 63)]);
+    assert!(
+        RawPlan::with(path.clone(), mode_stick(), 20, &[]).is_none(),
+        "nothing to read"
+    );
+    assert!(
+        RawPlan::with(path, mode_stick(), 20, &[mode_bit(12)]).is_none(),
+        "on one of its own buttons"
     );
 }

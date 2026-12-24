@@ -116,7 +116,12 @@ impl super::Backend for Platform {
             .collect()
     }
 
-    fn open(&self, found: &DIDEVICEINSTANCEW, events: bool) -> Option<Controller> {
+    fn open(
+        &self,
+        found: &DIDEVICEINSTANCEW,
+        events: bool,
+        _: &[crate::HidRule],
+    ) -> Option<Controller> {
         let di = self.di.open(found, events).ok()?;
         let pad = self
             .xinput

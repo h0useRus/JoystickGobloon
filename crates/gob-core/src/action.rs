@@ -115,6 +115,16 @@ pub enum ActionKind<'a> {
         threshold: f64,
         activate_on: &'a str,
     },
+    /// Short/long and single/double on one button, timed together: held past `long_threshold`
+    /// runs `long`; a release before it waits `double_window` for a second press (`double`),
+    /// else `single` gets one pulse. An empty lane skips its wait.
+    PressPattern {
+        single: Vec<&'a str>,
+        double: Vec<&'a str>,
+        long: Vec<&'a str>,
+        long_threshold: f64,
+        double_window: f64,
+    },
     /// Each hat direction (and the center) acts as a button running its own actions.
     /// `directions` holds 4 or 8 `(group tag, direction, actions)` entries plus the center
     /// (`Center`, `None`), in Gremlin's order.
@@ -485,6 +495,16 @@ impl MouseButton {
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|b| b.name() == s.trim())
     }
+
+    /// Input id of the button as an input of [`crate::MOUSE_GUID`]: 1 = left ... 7 = wheel down.
+    pub fn input_id(self) -> u32 {
+        Self::ALL.iter().position(|b| *b == self).unwrap_or(0) as u32 + 1
+    }
+
+    /// The button of a mouse input id ([`Self::input_id`]).
+    pub fn from_input_id(id: u32) -> Option<Self> {
+        Self::ALL.get((id as usize).checked_sub(1)?).copied()
+    }
 }
 
 /// What a map-to-mouse action does.
@@ -696,6 +716,9 @@ pub(crate) const HAT_BUTTONS: [&str; 8] = [
     "North-West",
 ];
 
+/// Action type of [`ActionKind::PressPattern`] (Joystick Gobloon only).
+pub const PRESS_PATTERN: &str = "press-pattern";
+
 /// Action types decoded by [`Action::kind`].
 pub const SUPPORTED_KINDS: &[&str] = &[
     "root",
@@ -709,6 +732,7 @@ pub const SUPPORTED_KINDS: &[&str] = &[
     "map-to-keyboard",
     "chain",
     "double-tap",
+    PRESS_PATTERN,
     "hat-buttons",
     "merge-axis",
     "axis-delta",
@@ -927,6 +951,13 @@ impl Action {
                 double: self.refs_in("double-actions"),
                 threshold: self.parse("threshold").unwrap_or(0.5),
                 activate_on: self.str("activate-on").unwrap_or("exclusive"),
+            },
+            PRESS_PATTERN => ActionKind::PressPattern {
+                single: self.refs_in("single-actions"),
+                double: self.refs_in("double-actions"),
+                long: self.refs_in("long-actions"),
+                long_threshold: self.parse("long-threshold").unwrap_or(0.5),
+                double_window: self.parse("double-window").unwrap_or(0.3),
             },
             "hat-buttons" => {
                 let eight = self.parse("button-count") == Some(8);

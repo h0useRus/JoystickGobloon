@@ -8,7 +8,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::filter::Filtered;
-use crate::{Calibration, DeviceState, InputEvent, Timed};
+use crate::{Calibration, DeviceState, HidRule, InputEvent, Timed};
 
 /// Calibration per (device GUID, axis slot); axes without one use DirectInput's range.
 pub type Calibrations = std::collections::HashMap<(String, u8), Calibration>;
@@ -28,6 +28,30 @@ pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(1);
 pub const MAX_JITTER: u16 = 50;
 /// Largest debounce time of [`InputService::set_debounce`].
 pub const MAX_DEBOUNCE_MS: u16 = 100;
+
+/// Keys and mouse buttons reported down and not up yet (see [`crate::held_inputs`]).
+#[derive(Default)]
+struct Held {
+    keys: Vec<(u16, bool)>,
+    mouse: Vec<u8>,
+}
+
+static HELD: Mutex<Held> = Mutex::new(Held {
+    keys: Vec::new(),
+    mouse: Vec::new(),
+});
+
+fn set_held<T: PartialEq>(held: &mut Vec<T>, input: T, pressed: bool) {
+    held.retain(|h| *h != input);
+    if pressed {
+        held.push(input);
+    }
+}
+
+pub(crate) fn held_inputs() -> (Vec<(u16, bool)>, Vec<u8>) {
+    let held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    (held.keys.clone(), held.mouse.clone())
+}
 
 /// Shared, read-only side of an [`InputService`]: see [`InputService::handle`].
 #[derive(Clone)]
@@ -139,6 +163,10 @@ pub struct InputService {
     /// Bumped on every calibration or debounce change, so the polling thread copies the maps
     /// only then.
     calibration_version: Arc<AtomicU64>,
+    /// See [`InputService::set_hid_rules`].
+    hid_rules: Arc<RwLock<Vec<HidRule>>>,
+    /// Bumped when the rules change.
+    hid_version: Arc<AtomicU64>,
     /// See [`InputService::set_event_mode`].
     event_mode: Arc<AtomicBool>,
     /// See [`InputService::set_poll_interval`], in microseconds.
@@ -147,7 +175,8 @@ pub struct InputService {
     polling: Arc<AtomicBool>,
     /// See [`InputHandle::scanned`].
     scanned: Arc<AtomicBool>,
-    /// Keyboard keys as events (low-level hook); `None` if it could not be installed.
+    /// Keyboard keys and mouse buttons as events (low-level hooks); `None` if they could not be
+    /// installed.
     _keyboard: Option<crate::platform::keyboard::Hook>,
     /// See [`InputService::set_osc`].
     osc: Mutex<Osc>,
@@ -181,6 +210,8 @@ impl InputService {
         let calibrations: Arc<RwLock<Calibrations>> = Arc::default();
         let debounce: Arc<RwLock<HashMap<String, u16>>> = Arc::default();
         let calibration_version = Arc::new(AtomicU64::new(0));
+        let hid_rules: Arc<RwLock<Vec<HidRule>>> = Arc::default();
+        let hid_version = Arc::new(AtomicU64::new(0));
         let event_mode = Arc::new(AtomicBool::new(false));
         let poll_interval = Arc::new(AtomicU64::new(DEFAULT_POLL_INTERVAL.as_micros() as u64));
         let polling = Arc::new(AtomicBool::new(true));
@@ -196,6 +227,7 @@ impl InputService {
             let (version, mode) = (calibration_version.clone(), event_mode.clone());
             let (poll, polling) = (poll_interval.clone(), polling.clone());
             let scanned = scanned.clone();
+            let (rules, rules_version) = (hid_rules.clone(), hid_version.clone());
             std::thread::Builder::new()
                 .name("gob-input".into())
                 .spawn(move || {
@@ -206,6 +238,8 @@ impl InputService {
                         calibrations: &cal,
                         debounce: &debounce,
                         calibration_version: &version,
+                        hid_rules: &rules,
+                        hid_version: &rules_version,
                         event_mode: &mode,
                         poll_interval: &poll,
                         polling: &polling,
@@ -218,15 +252,29 @@ impl InputService {
         let keyboard = {
             let tx = broadcast.clone();
             let on_change = on_change.clone();
-            crate::platform::keyboard::start(Arc::new(move |scan_code, extended, pressed| {
-                let event = InputEvent::Key {
-                    scan_code,
-                    extended,
-                    pressed,
-                };
-                tx.send(event, Instant::now());
+            let keys = {
+                let (tx, on_change) = (tx.clone(), on_change.clone());
+                Arc::new(move |scan_code, extended, pressed| {
+                    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+                    set_held(&mut held.keys, (scan_code, extended), pressed);
+                    drop(held);
+                    let event = InputEvent::Key {
+                        scan_code,
+                        extended,
+                        pressed,
+                    };
+                    tx.send(event, Instant::now());
+                    on_change();
+                })
+            };
+            let mouse = Arc::new(move |button, pressed| {
+                let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+                set_held(&mut held.mouse, button, pressed);
+                drop(held);
+                tx.send(InputEvent::Mouse { button, pressed }, Instant::now());
                 on_change();
-            }))
+            });
+            crate::platform::keyboard::start(keys, mouse)
         };
         Self {
             snapshot,
@@ -237,6 +285,8 @@ impl InputService {
             calibrations,
             debounce,
             calibration_version,
+            hid_rules,
+            hid_version,
             event_mode,
             poll_interval,
             polling,
@@ -321,6 +371,21 @@ impl InputService {
         self.calibration_version.fetch_add(1, Ordering::Release);
     }
 
+    /// Sets the extra buttons of controllers (from the device plugins; see [`HidRule`]): a device
+    /// whose buttons change is opened again. Cheap when nothing changed. Does nothing where
+    /// [`crate::reads_hid_buttons`] is false.
+    pub fn set_hid_rules(&self, rules: Vec<HidRule>) {
+        if !crate::reads_hid_buttons() {
+            return;
+        }
+        let mut current = self.hid_rules.write().unwrap_or_else(|e| e.into_inner());
+        if *current != rules {
+            *current = rules;
+            drop(current);
+            self.hid_version.fetch_add(1, Ordering::Release);
+        }
+    }
+
     /// Event mode (`true`): devices are read when DirectInput signals a change, and button and
     /// hat changes come from its buffer, so short presses between two reads are kept.
     /// Polling mode (`false`, the default): every device is read every poll interval.
@@ -400,6 +465,8 @@ struct Shared<'a> {
     calibrations: &'a RwLock<Calibrations>,
     debounce: &'a RwLock<HashMap<String, u16>>,
     calibration_version: &'a AtomicU64,
+    hid_rules: &'a RwLock<Vec<HidRule>>,
+    hid_version: &'a AtomicU64,
     event_mode: &'a AtomicBool,
     poll_interval: &'a AtomicU64,
     polling: &'a AtomicBool,
@@ -425,7 +492,8 @@ fn spawn_scanner<P: crate::platform::Backend>() -> Option<std::sync::mpsc::Recei
                 let at = Instant::now();
                 let attached = platform.attached();
                 let took = at.elapsed();
-                if took > Duration::from_millis(100) {
+                // A scan takes ~200 ms on some PCs every time: only a slow one is worth a line.
+                if took > Duration::from_millis(500) {
                     log::debug!("looking for controllers took {} ms", took.as_millis());
                 }
                 if tx.send(attached).is_err() {
@@ -472,8 +540,30 @@ fn run(shared: &Shared, on_change: &dyn Fn()) {
     let mut filters: HashMap<String, Filtered> = HashMap::new();
     let mut cal_version = None;
     let mut exclusive_version = None;
+    let mut rules: Vec<HidRule> = Vec::new();
+    let mut rules_version = 0;
+    // Devices were opened again with other buttons: the snapshot is built anew.
+    let mut reopened = false;
     while !shared.stop.load(Ordering::Relaxed) {
         let mut changed = false;
+        let version = shared.hid_version.load(Ordering::Acquire);
+        if version != rules_version {
+            rules_version = version;
+            rules.clone_from(&shared.hid_rules.read().unwrap_or_else(|e| e.into_inner()));
+            let before = devices.len();
+            // Their buttons are set up when they are opened: the scan right away opens them again.
+            devices.retain(|d| {
+                let info = &d.state().info;
+                let wanted =
+                    crate::buttons_for(&rules, info.vendor_id, info.product_id, &info.name);
+                d.hid_buttons() == wanted
+            });
+            if devices.len() != before {
+                next_scan = Instant::now();
+                announce = true;
+                reopened = true;
+            }
+        }
         let wanted = shared.event_mode.load(Ordering::Relaxed);
         if wanted != events {
             // The read mode is set up when a device is opened: reopen them in the new mode.
@@ -503,7 +593,7 @@ fn run(shared: &Shared, on_change: &dyn Fn()) {
                 if devices.iter().any(|d| d.state().info.guid == *id) || failed.contains_key(id) {
                     continue;
                 }
-                let Some(mut dev) = platform.open(found, events) else {
+                let Some(mut dev) = platform.open(found, events, &rules) else {
                     failed.insert(id.clone(), now + REOPEN);
                     continue;
                 };
@@ -555,7 +645,7 @@ fn run(shared: &Shared, on_change: &dyn Fn()) {
         // calibration page, which redraws on its own; nobody is woken for it.
         let mut raw_changed = false;
         // A device's layout changed: the snapshot is built anew.
-        let mut relayout = false;
+        let mut relayout = std::mem::take(&mut reopened);
         for dev in &mut devices {
             let at = Instant::now();
             // Looked up by reference: an owned key would allocate per device and pass.
@@ -635,6 +725,18 @@ fn run(shared: &Shared, on_change: &dyn Fn()) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_inputs_follow_presses_and_releases() {
+        let mut held = Vec::new();
+        set_held(&mut held, 1, true);
+        set_held(&mut held, 5, true);
+        set_held(&mut held, 1, true);
+        assert_eq!(held, [5, 1], "each once");
+        set_held(&mut held, 5, false);
+        set_held(&mut held, 7, false);
+        assert_eq!(held, [1]);
+    }
 
     /// A full engine queue drops events without blocking and counts them until it drains.
     #[test]

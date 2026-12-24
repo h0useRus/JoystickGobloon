@@ -160,6 +160,28 @@ impl Engine {
                     threshold: Duration::from_secs_f64(threshold.max(0.0)),
                     exclusive: activate_on != "combined",
                 },
+                ActionKind::PressPattern {
+                    single,
+                    double,
+                    long,
+                    long_threshold,
+                    double_window,
+                } => Node::PressPattern {
+                    single: single
+                        .iter()
+                        .map(|c| self.compile(index, c, depth + 1))
+                        .collect(),
+                    double: double
+                        .iter()
+                        .map(|c| self.compile(index, c, depth + 1))
+                        .collect(),
+                    long: long
+                        .iter()
+                        .map(|c| self.compile(index, c, depth + 1))
+                        .collect(),
+                    long_threshold: Duration::from_secs_f64(long_threshold.max(0.0)),
+                    double_window: Duration::from_secs_f64(double_window.max(0.0)),
+                },
                 ActionKind::HatButtons { directions } => Node::HatButtons(
                     directions
                         .into_iter()

@@ -4,8 +4,12 @@ use super::*;
 fn rule_tags_uinput_and_controllers() {
     assert!(RULE_PATH.ends_with(".rules"));
     let rules: Vec<&str> = RULE.lines().filter(|l| !l.starts_with('#')).collect();
-    assert_eq!(rules.len(), 2);
+    assert_eq!(rules.len(), 3);
     assert!(rules.iter().all(|r| r.contains("TAG+=\"uaccess\"")));
+    assert!(
+        rules[2].contains("ATTRS{capabilities/rel}==\"3f\""),
+        "3D mice"
+    );
     assert!(
         !RULE.contains("ID_INPUT_KEYBOARD"),
         "keyboards stay private"
@@ -56,9 +60,10 @@ fn keyboard_rule_is_separate() {
         .lines()
         .filter(|l| !l.starts_with('#'))
         .collect();
-    assert_eq!(rules.len(), 1);
+    assert_eq!(rules.len(), 2);
     assert!(rules[0].contains("ENV{ID_INPUT_KEYBOARD}==\"1\""));
-    assert!(rules[0].contains("TAG+=\"uaccess\""));
+    assert!(rules[1].contains("ENV{ID_INPUT_MOUSE}==\"1\""));
+    assert!(rules.iter().all(|r| r.contains("TAG+=\"uaccess\"")));
 }
 
 /// The remove script deletes the file and calls udevadm; stub udevadm as below.

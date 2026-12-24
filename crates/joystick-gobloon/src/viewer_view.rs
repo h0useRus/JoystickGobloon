@@ -783,6 +783,16 @@ fn current_axes(ui: &mut egui::Ui, names: &Names, d: &DeviceState) {
 fn buttons_and_hats(ui: &mut egui::Ui, names: &Names, buttons: &[bool], hats: &[Option<u16>]) {
     let accent = style::accent(ui);
     ui.horizontal_top(|ui| {
+        // Hats first, then the buttons.
+        for (n, &direction) in hats.iter().enumerate() {
+            let r = hat_rose(ui, n + 1, direction, accent);
+            if let Some(name) = names.hat(n as u32 + 1) {
+                r.on_hover_text(name);
+            }
+        }
+        if !hats.is_empty() {
+            ui.add_space(16.0);
+        }
         // 16 per row, like Gremlin.
         ui.vertical(|ui| {
             for row in buttons.chunks(16).enumerate() {
@@ -826,13 +836,6 @@ fn buttons_and_hats(ui: &mut egui::Ui, names: &Names, buttons: &[bool], hats: &[
                 });
             }
         });
-        ui.add_space(16.0);
-        for (n, &direction) in hats.iter().enumerate() {
-            let r = hat_rose(ui, n + 1, direction, accent);
-            if let Some(name) = names.hat(n as u32 + 1) {
-                r.on_hover_text(name);
-            }
-        }
     });
 }
 
