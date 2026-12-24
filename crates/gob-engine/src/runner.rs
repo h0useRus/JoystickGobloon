@@ -780,6 +780,8 @@ fn finish_stop(engine: &mut Engine, out: &mut SystemOutput) {
 /// events (they write their outputs at once).
 fn feed_initial(engine: &mut Engine, out: &mut SystemOutput, initial: &[DeviceState]) {
     let now = Instant::now();
+    // Before the axes: a modifier held on the keyboard or the mouse chooses their layer.
+    seed_held(engine, gob_input::held_inputs());
     for d in initial.iter().filter(|d| !d.info.is_own()) {
         for (i, &b) in d.buttons.iter().enumerate() {
             let key = InputKey::new(&d.info.guid, InputKind::Button, i as u32 + 1);
@@ -792,6 +794,28 @@ fn feed_initial(engine: &mut Engine, out: &mut SystemOutput, initial: &[DeviceSt
         for &axis in &d.info.axes {
             let key = InputKey::new(&d.info.guid, InputKind::Axis, u32::from(axis));
             engine.process(&key, Value::Axis(d.axes[usize::from(axis) - 1]), now, out);
+        }
+    }
+}
+
+/// Records the keyboard keys and mouse buttons held while the profile starts, as
+/// [`feed_initial`] does for the controllers' buttons.
+fn seed_held(engine: &mut Engine, (keys, mouse): (Vec<(u16, bool)>, Vec<u8>)) {
+    let mut ids = DeviceIds::default();
+    let keys = keys
+        .into_iter()
+        .map(|(scan_code, extended)| InputEvent::Key {
+            scan_code,
+            extended,
+            pressed: true,
+        });
+    let mouse = mouse.into_iter().map(|button| InputEvent::Mouse {
+        button,
+        pressed: true,
+    });
+    for event in keys.chain(mouse) {
+        if let Some((key, value)) = convert(&mut ids, &event) {
+            engine.seed(&key, value);
         }
     }
 }

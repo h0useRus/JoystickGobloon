@@ -142,6 +142,7 @@
           <ul>
           <li><a class="toc-group" href="#basics">Basics</a><ul>
             <li><a href="#how-actions-run">How actions run</a></li>
+            <li><a href="#lane-editor">New action editor</a></li>
             <li><a href="#modes">Modes</a></li>
             <li><a href="#modifiers">Modifiers</a></li>
             <li><a href="#events">Profile and mode events</a></li>
@@ -219,10 +220,21 @@
             </ul>
             <figure class="shot"><img src="img/devices.png" loading="lazy" width="1102" height="732" alt="Devices page: the inputs of a stick on the left, the actions of the selected button on the right"></figure>
           </article>
+          <article class="learn-action" id="lane-editor">
+            <h3><i class="ph ph-rows" aria-hidden="true"></i>New action editor</h3>
+            <p>A second way to edit the same actions, sorted by <strong>when</strong> they run. Turn on <span class="term">New action editor</span> in <span class="term">Settings &gt; Appearance</span>; the classic editor is the default, and you can switch back at any time. Both edit the same profile.</p>
+            <p>Switch on the moments a button reacts to in the <span class="term">When</span> bar: <strong>Press</strong>, <strong>Release</strong>, <strong>While held</strong>, <strong>Short press</strong>, <strong>Long press</strong>, <strong>Single tap</strong> or <strong>Double tap</strong>. Each one gets a lane of its own, and its plus button adds actions there. To hold a virtual stick button as long as yours, use While held.</p>
+            <ul class="ticks">
+              <li><i class="ph-bold ph-check" aria-hidden="true"></i><span><strong>Single, double and long press</strong> work together on one button, with their times set in one place.</span></li>
+              <li><i class="ph-bold ph-check" aria-hidden="true"></i><span><strong>Axes and hats</strong> have a <strong>While moving</strong> lane, and can also act as a button inside a range or in chosen directions. Each range or set of directions has its own When bar.</span></li>
+              <li><i class="ph-bold ph-check" aria-hidden="true"></i><span><strong>Cards</strong> fold to one line, one by one or all at once, and can move to another lane where the action fits.</span></li>
+              <li><i class="ph-bold ph-check" aria-hidden="true"></i><span>Actions that do not fit lanes are shown as a list, as in the classic editor.</span></li>
+            </ul>
+          </article>
           <article class="learn-action" id="modes">
             <h3><i class="ph ph-swap" aria-hidden="true"></i>Modes</h3>
             <p>A profile can have several modes, and each mode can give an input different actions. A mode inherits everything from its parent and overrides only what you change in it. Switch modes with the <a href="#change-mode">Change mode</a> action or the mode selector in the toolbar.</p>
-            <p>Modes are added, renamed and given a parent in the <span class="term">Modes</span> window: click the icon next to the mode selector. Pick the parent under <span class="term">Inherits from</span>; a mode without one starts empty.</p>
+            <p>Modes are added, renamed and given a parent in the <span class="term">Modes</span> window: click the icon next to the mode selector. Pick the parent under <span class="term">Inherits from</span>; a mode without one starts empty. Each mode can have its own colour, which is saved in the profile.</p>
             <p>A button pressed in one mode and let go in another still finishes what it started: the buttons and keys it holds come up, a tempo runs its short or long action, a chain moves on, a held smart toggle turns off. A hat moved in the new mode first lets go of what its old direction did. A relative axis stops when the new mode gives its input other actions and moves again when you come back, and a <a href="#as-button">treat as a button</a> range turns on as you enter a mode with the axis already inside it.</p>
             <figure class="shot"><img src="img/modes.png" loading="lazy" width="1102" height="732" alt="Modes window: the mode Default, and My new mode inheriting from Default, with a field for another mode"></figure>
           </article>

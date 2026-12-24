@@ -376,6 +376,23 @@ fn basic_lane(act: ActivationMode) -> Lane {
     }
 }
 
+/// The activation mode an action in `lane` has.
+fn lane_activation(lane: Lane) -> &'static str {
+    match lane {
+        Lane::Press => "press",
+        Lane::Release => "release",
+        _ => "both",
+    }
+}
+
+/// Whether an action works in `lane` as it is: its activation and send mode fit.
+fn fits_lane(a: &Action, lane: Lane) -> bool {
+    let activation = a
+        .str("activation-mode")
+        .is_none_or(|m| m == "disallowed" || m == lane_activation(lane));
+    activation && (!has_send_mode(a) || allowed_send(lane, a.button_send().mode).is_ok())
+}
+
 /// Why something does not fit a lane (the end of its i18n key `lane-why-*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Why {
@@ -521,11 +538,7 @@ impl Profile {
     /// output, a send mode that fits there: the lane's default when `reset_send`, else only
     /// when the one it has does not fit.
     pub fn fit_to_lane(&mut self, id: &str, lane: Lane, reset_send: bool) {
-        let act = match lane {
-            Lane::Press => "press",
-            Lane::Release => "release",
-            _ => "both",
-        };
+        let act = lane_activation(lane);
         let Some(a) = self.action_mut(id) else {
             return;
         };
@@ -535,6 +548,40 @@ impl Profile {
         if has_send_mode(a) && (reset_send || allowed_send(lane, a.button_send().mode).is_err()) {
             self.set_send_mode(id, default_send(lane));
         }
+    }
+
+    /// Fits the `index`-th action of `parent`'s `group` to `lane` ([`Profile::fit_to_lane`]). One
+    /// used in other places too is left as it is there: a copy takes its place here when it has
+    /// to change.
+    pub fn fit_child_to_lane(
+        &mut self,
+        parent: &str,
+        group: &str,
+        index: usize,
+        lane: Lane,
+        reset_send: bool,
+    ) {
+        let child = |p: &Self| p.action(parent)?.children(group).get(index).cloned();
+        let Some(mut id) = child(self) else {
+            return;
+        };
+        let fits = self.action(&id).is_none_or(|a| fits_lane(a, lane));
+        if !fits
+            && references(self, &id) > 1
+            && let Some(copy) = self.duplicate(&id)
+        {
+            if let Some(a) = self.action_mut(parent)
+                && let Some(Item::ActionRef(r)) = a
+                    .group_mut(group)
+                    .iter_mut()
+                    .filter(|i| matches!(i, Item::ActionRef(_)))
+                    .nth(index)
+            {
+                r.clone_from(&copy);
+            }
+            id = copy;
+        }
+        self.fit_to_lane(&id, lane, reset_send);
     }
 
     /// Moves the lane action `id` (the `index`-th child of its group) to `lane`: activation and
@@ -562,9 +609,12 @@ impl Profile {
         };
         refs.remove(pos);
         if let Some(a) = self.action_mut(&parent) {
-            a.group_mut(group).push(Item::ActionRef(id.clone()));
+            a.group_mut(group).push(Item::ActionRef(id));
         }
-        self.fit_to_lane(&id, lane, false);
+        let last = self
+            .action(&parent)
+            .map_or(0, |a| a.children(group).len().saturating_sub(1));
+        self.fit_child_to_lane(&parent, group, last, lane, false);
         self.tidy_lanes(root);
         true
     }

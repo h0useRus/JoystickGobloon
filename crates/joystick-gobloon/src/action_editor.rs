@@ -876,6 +876,12 @@ impl Editor<'_> {
             return;
         };
         let children = action.children(group);
+        // Inside a lane's card: what runs as a button under an axis or hat (its directions, say)
+        // is edited as anywhere else, not by the rules of the value lane.
+        let outer = self.lane;
+        if self.behavior == InputType::Button {
+            self.lane = outer.filter(|c| c.lane != gob_core::lanes::Lane::Value);
+        }
         for (i, id) in children.iter().enumerate() {
             self.card(ui, parent, group, i, children.len(), id, depth);
         }
@@ -885,6 +891,7 @@ impl Editor<'_> {
             group: group.clone(),
             action: kind,
         });
+        self.lane = outer;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -923,14 +930,10 @@ impl Editor<'_> {
                             index,
                         });
                     }
-                    // In a lane the neighbours are the lane's, elsewhere the list's.
-                    let (prev, next) = match self.lane {
-                        Some(card) => (card.prev, card.next),
-                        None => (
-                            index.checked_sub(1),
-                            (index + 1 < count).then_some(index + 1),
-                        ),
-                    };
+                    // Its neighbours in this list, also inside a lane's card (the lane's own
+                    // cards are drawn by the lane editor).
+                    let prev = index.checked_sub(1);
+                    let next = (index + 1 < count).then_some(index + 1);
                     if style::icon_button(
                         ui,
                         next.is_some(),
@@ -974,7 +977,6 @@ impl Editor<'_> {
                             self.behavior,
                         );
                     }
-                    self.lane_menu(ui, action);
                     self.voice_button(ui, action);
                     self.shared_mark(ui, parent, group, index, id);
                     let mut label = action
@@ -1584,10 +1586,10 @@ impl Editor<'_> {
         });
     }
 
-    /// In the lane editor: moves the card to another lane where its action fits.
-    pub(crate) fn lane_menu(&mut self, ui: &mut egui::Ui, action: &Action) {
+    /// In the lane editor: moves the card to another lane of `root` where its action fits.
+    pub(crate) fn lane_menu(&mut self, ui: &mut egui::Ui, root: Option<&str>, action: &Action) {
         use gob_core::lanes::{Lane, allowed_kind};
-        let (Some(card), Some(&root)) = (self.lane, self.roots.first()) else {
+        let (Some(card), Some(root)) = (self.lane, root) else {
             return;
         };
         if !card.movable {

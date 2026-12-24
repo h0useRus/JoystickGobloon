@@ -3004,7 +3004,10 @@ impl eframe::App for JoystickGobloonApp {
                 &self.settings.keep_alive_keys,
             );
         }
+        let mut start = false;
         if let Some(s) = &mut self.profile_shortcut {
+            s.set_tester(self.vjoy_view.testing());
+            start = s.take_start() && !self.activation.is_active();
             s.configure(
                 self.settings.profile_shortcut,
                 !crate::key_capture::recording(ctx),
@@ -3013,6 +3016,9 @@ impl eframe::App for JoystickGobloonApp {
             if s.take_stopped() {
                 self.status = self.i18n.tr("status-stopped");
             }
+        }
+        if start {
+            self.toggle_runner(ctx);
         }
         if let Some(on) = self.keep_alive.as_mut().and_then(|k| k.changed()) {
             self.status = self.i18n.tr(if on {

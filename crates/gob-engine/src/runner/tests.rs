@@ -307,3 +307,24 @@ fn mouse_buttons_are_inputs_of_the_mouse_device() {
         ))
     );
 }
+
+#[test]
+fn a_key_or_mouse_button_held_at_the_start_is_a_held_modifier() {
+    let mut profile = Profile::default();
+    for (name, device, kind, id) in [
+        ("M1", gob_core::KEYBOARD_GUID, "key", "29"),
+        ("M2", gob_core::MOUSE_GUID, "button", "5"),
+        ("M3", gob_core::KEYBOARD_GUID, "key", "42"),
+    ] {
+        assert!(profile.add_modifier(gob_core::Modifier {
+            name: name.into(),
+            device_id: device.into(),
+            input_type: kind.into(),
+            input_id: id.into(),
+            pass_through: false,
+        }));
+    }
+    let mut engine = Engine::new(&profile, &HashMap::new());
+    seed_held(&mut engine, (vec![(0x1D, false)], vec![5]));
+    assert_eq!(engine.current_layer().to_string(), "M1+M2");
+}

@@ -29,6 +29,30 @@ pub const MAX_JITTER: u16 = 50;
 /// Largest debounce time of [`InputService::set_debounce`].
 pub const MAX_DEBOUNCE_MS: u16 = 100;
 
+/// Keys and mouse buttons reported down and not up yet (see [`crate::held_inputs`]).
+#[derive(Default)]
+struct Held {
+    keys: Vec<(u16, bool)>,
+    mouse: Vec<u8>,
+}
+
+static HELD: Mutex<Held> = Mutex::new(Held {
+    keys: Vec::new(),
+    mouse: Vec::new(),
+});
+
+fn set_held<T: PartialEq>(held: &mut Vec<T>, input: T, pressed: bool) {
+    held.retain(|h| *h != input);
+    if pressed {
+        held.push(input);
+    }
+}
+
+pub(crate) fn held_inputs() -> (Vec<(u16, bool)>, Vec<u8>) {
+    let held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    (held.keys.clone(), held.mouse.clone())
+}
+
 /// Shared, read-only side of an [`InputService`]: see [`InputService::handle`].
 #[derive(Clone)]
 pub struct InputHandle {
@@ -231,6 +255,9 @@ impl InputService {
             let keys = {
                 let (tx, on_change) = (tx.clone(), on_change.clone());
                 Arc::new(move |scan_code, extended, pressed| {
+                    let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+                    set_held(&mut held.keys, (scan_code, extended), pressed);
+                    drop(held);
                     let event = InputEvent::Key {
                         scan_code,
                         extended,
@@ -241,6 +268,9 @@ impl InputService {
                 })
             };
             let mouse = Arc::new(move |button, pressed| {
+                let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+                set_held(&mut held.mouse, button, pressed);
+                drop(held);
                 tx.send(InputEvent::Mouse { button, pressed }, Instant::now());
                 on_change();
             });
@@ -695,6 +725,18 @@ fn run(shared: &Shared, on_change: &dyn Fn()) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_inputs_follow_presses_and_releases() {
+        let mut held = Vec::new();
+        set_held(&mut held, 1, true);
+        set_held(&mut held, 5, true);
+        set_held(&mut held, 1, true);
+        assert_eq!(held, [5, 1], "each once");
+        set_held(&mut held, 5, false);
+        set_held(&mut held, 7, false);
+        assert_eq!(held, [1]);
+    }
 
     /// A full engine queue drops events without blocking and counts them until it drains.
     #[test]
