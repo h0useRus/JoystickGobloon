@@ -26,6 +26,8 @@ pub const RULE: &str = "\
 KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", OPTIONS+=\"static_node=uinput\"
 # Game controllers (also our own virtual ones), for input and hiding.
 SUBSYSTEM==\"input\", KERNEL==\"event*\", ENV{ID_INPUT_JOYSTICK}==\"1\", TAG+=\"uaccess\"
+# 3D mice: relative X, Y, Z, Rx, Ry, Rz and nothing else; udev does not count them as joysticks.
+SUBSYSTEM==\"input\", KERNEL==\"event*\", ATTRS{capabilities/rel}==\"3f\", TAG+=\"uaccess\"
 ";
 
 /// Opt-in rule for keyboard and mouse bindings, in a file of its own so it can be removed alone.
@@ -165,11 +167,17 @@ fn with_raw_rule(current: &str, vendor: u16, product: u16) -> String {
     text
 }
 
+/// The rule is installed as this version writes it (one from before 3D mice were in it counts
+/// as missing: the user is asked again when a controller cannot be read).
+pub fn rule_installed() -> bool {
+    std::fs::read_to_string(RULE_PATH).is_ok_and(|text| text == RULE)
+}
+
 /// Whether the user lacks access the rule would give: `/dev/uinput` cannot be opened for
 /// writing, or a game controller's node cannot be read. False with the rule installed (a
 /// session without seat, e.g. over SSH, does not get `uaccess`; nothing to fix then).
 pub fn missing() -> bool {
-    if Path::new(RULE_PATH).exists() {
+    if rule_installed() {
         return false;
     }
     let uinput = crate::available().is_err();
@@ -195,9 +203,15 @@ pub fn controllers_missing() -> bool {
 }
 
 /// udev marked the node as a joystick: `E:ID_INPUT_JOYSTICK=1` in its database entry
-/// (`/run/udev/data/c<major>:<minor>`).
+/// (`/run/udev/data/c<major>:<minor>`), or it is a 3D mouse (as in [`RULE`]).
 fn is_joystick(sys_event: &Path) -> bool {
-    udev_flag(sys_event, "E:ID_INPUT_JOYSTICK=1")
+    udev_flag(sys_event, "E:ID_INPUT_JOYSTICK=1") || is_3d_mouse(sys_event)
+}
+
+/// The six relative axes of a 3D mouse and no others.
+fn is_3d_mouse(sys_event: &Path) -> bool {
+    std::fs::read_to_string(sys_event.join("device/capabilities/rel"))
+        .is_ok_and(|rel| rel.trim() == "3f")
 }
 
 fn udev_flag(sys_event: &Path, line: &str) -> bool {

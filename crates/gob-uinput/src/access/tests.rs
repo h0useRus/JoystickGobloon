@@ -4,8 +4,12 @@ use super::*;
 fn rule_tags_uinput_and_controllers() {
     assert!(RULE_PATH.ends_with(".rules"));
     let rules: Vec<&str> = RULE.lines().filter(|l| !l.starts_with('#')).collect();
-    assert_eq!(rules.len(), 2);
+    assert_eq!(rules.len(), 3);
     assert!(rules.iter().all(|r| r.contains("TAG+=\"uaccess\"")));
+    assert!(
+        rules[2].contains("ATTRS{capabilities/rel}==\"3f\""),
+        "3D mice"
+    );
     assert!(
         !RULE.contains("ID_INPUT_KEYBOARD"),
         "keyboards stay private"
