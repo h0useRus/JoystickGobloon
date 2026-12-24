@@ -180,18 +180,21 @@ mod imp {
 
     /// Whether a press or release goes no further. A press is kept when its input is blocked
     /// (and remembered, so its release is kept too); a release when its press was kept.
+    /// `repeat`: the press is auto-repeat; of a key other programs saw go down before it was
+    /// blocked it goes on to them, as its release must reach them too.
     fn swallow<T: PartialEq + Copy>(
         list: &[T],
         down: &mut Vec<T>,
         input: T,
         pressed: bool,
+        repeat: bool,
     ) -> bool {
         let held = down.iter().position(|d| *d == input);
         if pressed {
             if held.is_some() {
                 return true; // auto-repeat of a blocked key
             }
-            if list.contains(&input) {
+            if !repeat && list.contains(&input) {
                 down.push(input);
                 return true;
             }
@@ -212,6 +215,7 @@ mod imp {
                     info.flags.0 & LLKHF_EXTENDED.0 != 0,
                 );
                 let pressed = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+                let mut repeat = false;
                 if let Some(Ok(mut guard)) = STATE.get().map(|m| m.lock())
                     && let Some(state) = guard.as_mut()
                 {
@@ -221,13 +225,14 @@ mod imp {
                     } else {
                         state.down.remove(&key)
                     };
+                    repeat = pressed && !changed;
                     if changed {
                         (state.keys)(key.0, key.1, pressed);
                     }
                 }
                 let mut b = BLOCKED.lock().unwrap_or_else(|e| e.into_inner());
                 let b = &mut *b;
-                if swallow(&b.keys, &mut b.keys_down, key, pressed) {
+                if swallow(&b.keys, &mut b.keys_down, key, pressed, repeat) {
                     return LRESULT(1);
                 }
             }
@@ -316,7 +321,7 @@ mod imp {
                 } else {
                     let mut b = b;
                     let b = &mut *b;
-                    swallow(&b.mouse, &mut b.mouse_down, button, pressed)
+                    swallow(&b.mouse, &mut b.mouse_down, button, pressed, false)
                 };
                 if blocked {
                     return LRESULT(1);
@@ -407,14 +412,21 @@ mod imp {
         fn blocked_presses_keep_their_release() {
             let mut down = Vec::new();
             let list = [1u8];
-            assert!(swallow(&list, &mut down, 1, true));
-            assert!(swallow(&list, &mut down, 1, true), "repeat");
-            assert!(swallow(&[], &mut down, 1, false), "blocked when pressed");
+            assert!(swallow(&list, &mut down, 1, true, false));
+            assert!(swallow(&list, &mut down, 1, true, true), "repeat");
             assert!(
-                !swallow(&list, &mut down, 1, false),
+                swallow(&[], &mut down, 1, false, false),
+                "blocked when pressed"
+            );
+            assert!(
+                !swallow(&list, &mut down, 1, true, true),
+                "repeat of a key pressed before blocking"
+            );
+            assert!(
+                !swallow(&list, &mut down, 1, false, false),
                 "pressed before blocking"
             );
-            assert!(!swallow(&list, &mut down, 2, true));
+            assert!(!swallow(&list, &mut down, 2, true, false));
         }
 
         #[test]
@@ -449,7 +461,8 @@ mod imp {
                 &blocked.keys,
                 &mut blocked.keys_down,
                 (0x1D, true),
-                true
+                true,
+                false
             ));
             assert_eq!(blocked.keys_down, [(0x1D, true)]);
         }
