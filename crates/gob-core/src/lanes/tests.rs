@@ -320,3 +320,24 @@ fn the_fitted_view_matches_the_rewrite_and_changes_nothing() {
     p.fit_lanes(&root);
     assert_eq!(view, classify(&p, &root, Shape::Button));
 }
+
+#[test]
+fn a_shared_action_is_copied_when_its_lane_would_change_it() {
+    let (mut p, root) = button();
+    let shared = p.add_to_lane(&root, Lane::Held, vjoy(1)).unwrap();
+    let other = p.bind(DEV, "button", "2", "Default");
+    assert!(p.add_ref(&other, "actions", &shared));
+    let before = p.action(&shared).unwrap().clone();
+    // It fits While held as it is: still shared.
+    p.fit_child_to_lane(&other, "actions", 0, Lane::Held, false);
+    assert_eq!(p.action(&other).unwrap().children("actions")[0], shared);
+    let held = view(&p, &other).lane(Lane::Held).unwrap().clone();
+    assert!(p.move_to_lane(&other, &held, 0, Lane::Press));
+    assert_eq!(buttons(&p, &other, Lane::Press), [1]);
+    assert_eq!(
+        buttons(&p, &root, Lane::Held),
+        [1],
+        "the first input keeps it"
+    );
+    assert_eq!(*p.action(&shared).unwrap(), before);
+}

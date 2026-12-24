@@ -725,7 +725,7 @@ fn lane(
                 next: items.items.get(pos + 1).map(|n| n.0),
                 movable: shown.shape == Shape::Button,
             });
-            card(ui, editor, items, *index, id, shown, color);
+            card(ui, editor, root, items, *index, id, shown, color);
             ui.add_space(4.0);
         }
         if !locked {
@@ -790,9 +790,11 @@ const OUTPUTS: [(&str, &str); 5] = [
 
 /// A compact action card: kind tag, title and summary with its buttons; an output's type
 /// chips; then the action's own editors.
+#[allow(clippy::too_many_arguments)]
 fn card(
     ui: &mut egui::Ui,
     editor: &mut Editor,
+    root: Option<&str>,
     items: &LaneItems,
     index: usize,
     id: &str,
@@ -834,7 +836,7 @@ fn card(
                 egui::vec2(ui.available_width(), height),
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
-                    card_buttons(ui, editor, items, index, action);
+                    card_buttons(ui, editor, root, items, index, action);
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         let (glyph, tip) = if folded {
                             (icon::CARET_RIGHT, "lane-card-unfold")
@@ -923,6 +925,7 @@ pub fn fold_all_buttons(ui: &mut egui::Ui, i18n: &gob_i18n::I18n) {
 fn card_buttons(
     ui: &mut egui::Ui,
     editor: &mut Editor,
+    root: Option<&str>,
     items: &LaneItems,
     index: usize,
     action: &Action,
@@ -966,7 +969,7 @@ fn card_buttons(
             to,
         });
     }
-    editor.lane_menu(ui, action);
+    editor.lane_menu(ui, root, action);
 }
 
 /// The kind tag of a card: output, mode, program, group or timing, in its colour.

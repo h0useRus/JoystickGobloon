@@ -51,7 +51,6 @@ fn add_to(p: &mut Profile, parent: &str, group: &str, kind: &AddKind) {
     }
 }
 
-/// Adds to a lane of the button bound to `root`, then fits what was added to the lane.
 /// Applies [`Op::AddButtonSequence`]; returns the new sequence's root.
 fn add_sequence(p: &mut Profile, op: Op) -> Option<String> {
     let Op::AddButtonSequence {
@@ -82,21 +81,21 @@ fn add_sequence(p: &mut Profile, op: Op) -> Option<String> {
     }))
 }
 
+/// Adds to a lane of the button bound to `root`, then fits what was added to the lane.
 fn add_to_lane(p: &mut Profile, root: &str, lane: gob_core::lanes::Lane, action: &AddKind) {
     let Some((parent, group)) = p.lane_slot(root, lane) else {
         return;
     };
     let before = p.action(&parent).map_or(0, |a| a.children(group).len());
     add_to(p, &parent, group, action);
-    let added = p
-        .action(&parent)
-        .map(|a| a.children(group))
-        .unwrap_or_default();
-    for id in added.iter().skip(before) {
-        p.fit_to_lane(id, lane, true);
+    let added = p.action(&parent).map_or(0, |a| a.children(group).len());
+    // Copies and linked actions keep how they are sent where the lane allows it.
+    let new = matches!(action, AddKind::New(_));
+    for index in before..added {
+        p.fit_child_to_lane(&parent, group, index, lane, new);
     }
     // Nothing added (a link refused, say): a timer just made for it must not stay empty.
-    if added.len() <= before {
+    if added <= before {
         p.tidy_lanes(root);
     }
 }
