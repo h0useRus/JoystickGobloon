@@ -14,7 +14,7 @@
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-AppImage-FCC624">
   <a href="https://discord.gg/8cd9APqwG4"><img alt="Discord" src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white"></a>
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-green"></a>
+  <a href="LICENSE"><img alt="GPL-3.0 license" src="https://img.shields.io/badge/license-GPL--3.0-green"></a>
 </p>
 
 <p align="center">
@@ -115,9 +115,10 @@ Built on [HidHide](https://github.com/nefarius/HidHide) by Benjamin Höglinger-S
 [vJoy](https://github.com/shauleiz/vJoy) by Shaul Eizikovich (signed 2.1.9.1 build by
 [Justin Shafer](https://github.com/jshafer817/vJoy)) and
 [Joystick Gremlin](https://github.com/WhiteMagic/JoystickGremlin) by Lionel Ott.
+Voice commands are recognized by [tinyasr](https://github.com/dkaraush/tinyasr) by dkaraush.
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)
 ([code signing policy](docs/CODE_SIGNING.md)).
 
 ## License
 
-[MIT](LICENSE)
+[GNU GPL 3.0](LICENSE) or later. Parts by others: [third-party notices](assets/THIRD-PARTY-NOTICES.txt).

@@ -49,8 +49,8 @@ Network access happens only in these cases:
 - **Controller pictures**: when a connected controller has no picture, the Input viewer reads the list of
   pictures from this repository on `raw.githubusercontent.com`; a picture itself is downloaded only when you
   press *Download picture*.
-- **Downloads you start**: speech recognition models, voices and the speech library (Settings → Voice)
-  from `alphacephei.com` and the sherpa-onnx releases on `github.com`.
+- **Downloads you start**: speech recognition models from the tinyasr repository, voices and the voice
+  library from the sherpa-onnx releases (Settings → Voice), all on GitHub.
 - **OSC** (Settings → Panels), only when you turn it on: it listens on the UDP port you choose (this PC only,
   or the local network if you pick that) and sends OSC messages only to the hosts your profile names.
 
