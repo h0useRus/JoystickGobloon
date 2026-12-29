@@ -145,6 +145,8 @@ pub struct JoystickGobloonApp {
     cloak_click: Option<f64>,
     /// Memory and CPU the program uses, for the status bar and the overlay.
     usage: crate::usage::UsageMeter,
+    /// The box asking for a star on GitHub.
+    star: gob_ui::StarPrompt,
     /// Asking whether to switch device hiding to this state.
     cloak_confirm: Option<bool>,
     /// The user already agreed to close without saving.
@@ -401,6 +403,9 @@ impl JoystickGobloonApp {
             gremlin_dont_ask: false,
             cloak_click: None,
             usage: Default::default(),
+            star: gob_ui::StarPrompt::new(
+                crate::settings::data_dir().map(std::path::Path::to_path_buf),
+            ),
             cloak_confirm: None,
             allow_close: false,
             was_minimized: false,
@@ -2894,6 +2899,8 @@ impl eframe::App for JoystickGobloonApp {
         crate::mapping::download::set_alpha(
             self.settings.update_channel == crate::settings::UpdateChannel::Alpha,
         );
+        // Here too: nothing is drawn while the window is in the tray.
+        self.star.watch(ctx);
         self.sync_activation();
         self.release_unseen(ctx);
         self.set_hid_rules();
@@ -3578,6 +3585,19 @@ impl eframe::App for JoystickGobloonApp {
                 loaded.refresh();
                 self.edited = Some(std::time::Instant::now());
             }
+        }
+        let texts = gob_ui::StarTexts {
+            title: &self.i18n.tr("star-title"),
+            text: &self.i18n.tr("star-text"),
+            star: &self.i18n.tr("star-open"),
+            later: &self.i18n.tr("star-later"),
+        };
+        // Not while a press is being recorded: a click on the box would become the input (as a
+        // modifier it would block the left mouse button everywhere). Above the status bar.
+        let capturing = crate::key_capture::recording(ctx)
+            || (self.show_modifiers && self.modifiers_window.capturing());
+        if !capturing {
+            self.star.show(ctx, 24.0, settings_view::REPO_URL, &texts);
         }
         self.unsaved_dialog(ctx);
         self.switch_dialogs(ctx);

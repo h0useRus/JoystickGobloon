@@ -671,6 +671,10 @@ about-virtual = Virtuelle Joysticks: { $backend }
 about-not-installed = nicht installiert
 about-gremlin = Importiert Joystick-Gremlin-Profile ab R14.
 about-license = Freie Open-Source-Software unter der GNU GPL 3.
+star-title = Gefällt dir Joystick Gobloon?
+star-text = Ein Stern auf GitHub hilft anderen, das Programm zu finden. Der Star-Knopf ist oben rechts auf der Seite.
+star-open = Stern vergeben
+star-later = Nächstes Mal
 
 # Updates
 settings-check-updates = Beim Start nach einer neuen Version suchen und sie installieren

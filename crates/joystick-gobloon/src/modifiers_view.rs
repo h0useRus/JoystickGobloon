@@ -236,6 +236,11 @@ impl ModifiersWindow {
         ops
     }
 
+    /// The next press becomes a modifier.
+    pub fn capturing(&self) -> bool {
+        self.capture.is_some()
+    }
+
     /// Starts (or with `None` cancels) waiting for a press.
     fn start(&mut self, input: &gob_input::InputService, capture: Option<Capture>) {
         self.held = down(&input.devices()).collect();

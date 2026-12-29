@@ -15,7 +15,8 @@ branch (16.x) - read it for behavior. Work on ONE crate per session.
   (`cargo run -p gob-ui --example gallery` there) shows every widget. egui upgrades start there; both apps move together.
   gob-ui = egui widget kit: tokens.rs = sizes and 4 px spacing grid, theme.rs = palette (the app passes its colors) +
   text sizes, widgets (buttons, tabs, switch, tick, Spin numeric up-down + slider, text_field, dialogs:
-  modal/dialog_window (Windows-style title bar)/dialog_title/dialog_buttons, WinUI layout); joystick-gobloon/src/style.rs
+  modal/dialog_window (Windows-style title bar)/dialog_title/dialog_buttons, WinUI layout; `StarPrompt` = the box asking for a
+  GitHub star when the window is activated, a week after the first use, kept in `star.gob` in the data folder); joystick-gobloon/src/style.rs
   re-exports it and adds only the app's palette, fonts and own widgets.
   gob-i18n = Fluent i18n: the app passes its embedded languages (`joystick-gobloon` main.rs `LANGUAGES`: `lang/en.ftl`
   (default) + de, es, fr, ko, ru, zh) to `I18n::new`; more `lang/*.ftl` load from `<exe>/lang/`. Chinese/Korean glyphs
