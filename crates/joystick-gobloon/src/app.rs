@@ -166,7 +166,7 @@ pub struct JoystickGobloonApp {
     /// The page shown, whether the window was in the tray and whether the Game and Input viewer
     /// pages had their own windows, last frame ([`Self::release_unseen`]).
     shown: (Page, bool, bool, bool),
-    /// In the tray: when to look at the memory next, and how much was left after the last
+    /// In the tray or behind another program: when to look at the memory next, and how much was left after the last
     /// trim (`None` before the first).
     trim: Option<(std::time::Instant, Option<u64>)>,
     /// The window was shown from outside winit (tray, second start): sync it next frame.
@@ -592,19 +592,28 @@ impl JoystickGobloonApp {
     /// loaded lets go of its memory, and loads again when they are shown. Only on the change,
     /// so text that needs a released font loads it once and keeps it. A while after going to
     /// the tray, the memory left unused goes back to the system, and again whenever it grew
-    /// there (a profile started from the tray, a speech model loaded after the first trim).
+    /// there (a profile started from the tray, a speech model loaded after the first trim); the
+    /// same when the window stays open but another program (a game) is in front.
     fn release_unseen(&mut self, ctx: &egui::Context) {
         use std::time::Duration;
         /// Long enough for the frames that free the released textures and fonts.
         const TRIM_AFTER: Duration = Duration::from_secs(3);
-        /// How often the memory is looked at in the tray: one frame, a cheap system call.
+        /// Switching to another program for a moment keeps everything at hand.
+        const TRIM_BEHIND: Duration = Duration::from_secs(20);
+        /// How often the memory is looked at then: one frame, a cheap system call.
         const TRIM_EVERY: Duration = Duration::from_secs(30);
         /// Growth since the last trim that trims again.
         const TRIM_GROWTH: u64 = 24 << 20;
         let in_tray = self.main_window.is_some_and(crate::platform::in_tray);
         let now = std::time::Instant::now();
+        // Where the system does not tell the window in front, only the tray counts.
+        let behind =
+            crate::platform::front_window().is_some_and(|w| !crate::platform::own_window(w));
+        if behind && !in_tray && self.trim.is_none() {
+            self.trim = Some((now + TRIM_BEHIND, None));
+        }
         if let Some((at, floor)) = self.trim {
-            if !in_tray {
+            if !in_tray && !behind {
                 self.trim = None;
             } else if now >= at {
                 let memory = || crate::platform::usage().map(|u| u.memory);
