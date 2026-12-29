@@ -1,19 +1,21 @@
 //! [`VoiceService`]: voice commands on a thread of their own (below normal priority). It loads the
 //! speech model, opens a microphone while it is told to listen (or keeps the profile's microphones
-//! open, see [`VoiceConfig::keep_open`]), feeds the recognizer and reports each utterance shortly
-//! after listening stops ([`POST_ROLL`]). Nothing on the caller's thread waits for audio or the model. A kept-open microphone
-//! that stops working (a headset reconnecting) is opened again as soon as it is back.
+//! open, see [`VoiceConfig::keep_open`]) and collects each utterance until shortly after listening
+//! stops ([`POST_ROLL`]). A second thread decodes and reports them in turn, so audio and button
+//! presses are never kept waiting by it. Nothing on the caller's thread waits for audio or the
+//! model. A kept-open microphone that stops working (a headset reconnecting) is opened again as
+//! soon as it is back.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::matcher::{self, Heard};
-use crate::recognizer::{Model, Recognizer};
+use crate::recognizer::Model;
 use crate::{Capture, Error};
 
 /// How often the thread looks for commands while audio comes in.
@@ -46,6 +48,10 @@ const PRE_ROLL: usize = 4_800;
 /// How long an utterance goes on after listening stops: the button is often let go before the
 /// last word is over.
 const POST_ROLL: Duration = Duration::from_millis(300);
+
+/// How long the listener gets to answer a command that was heard with other phrases (it opened or
+/// closed a group) before the next utterance is decoded.
+const SETTLE: Duration = Duration::from_millis(60);
 
 /// What the service needs to run.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,28 +88,9 @@ pub enum VoiceEvent {
     },
 }
 
-/// Something that turns audio into a phrase index: the recognizer and the matcher, or a fake in
-/// tests.
-trait Recognize: Send {
-    fn feed(&mut self, samples: &[i16]);
-    fn finish(&mut self) -> Heard;
-}
-
-/// The recognizer with the phrases its text is matched against.
-struct PhraseRecognizer {
-    recognizer: Recognizer,
-    phrases: Phrases,
-}
-
-impl Recognize for PhraseRecognizer {
-    fn feed(&mut self, samples: &[i16]) {
-        self.recognizer.feed(samples);
-    }
-
-    fn finish(&mut self) -> Heard {
-        matcher::hear(&self.recognizer.finish(), &self.phrases)
-    }
-}
+/// Turns an utterance's audio into an index into the phrases: the recognizer and the matcher, or a
+/// fake in tests.
+type Decode = Box<dyn Fn(&[i16], &Phrases) -> Heard + Send>;
 
 /// How an open microphone is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,10 +135,8 @@ impl Mic for Opened {
     }
 }
 
-/// Makes a recognizer for the phrases.
-type MakeRecognizer = Box<dyn Fn(&Phrases) -> Box<dyn Recognize> + Send>;
-/// What the voice thread sets up: recognizers and microphones.
-type Setup = (MakeRecognizer, OpenMicrophone);
+/// What the voice thread sets up: decoding and microphones.
+type Setup = (Decode, OpenMicrophone);
 /// Opens a microphone with a gain; it sends its samples to the sink until the result is dropped.
 type OpenMicrophone =
     Box<dyn FnMut(&str, f32, Box<dyn FnMut(&[i16]) + Send>) -> Result<Box<dyn Mic>, Error> + Send>;
@@ -172,6 +157,8 @@ pub struct VoiceService {
     thread: Option<JoinHandle<()>>,
     /// The model is loaded (or failed to): the thread then ends quickly.
     set_up: Arc<AtomicBool>,
+    /// The service was dropped: nothing more is decoded or reported as heard.
+    quit: Arc<AtomicBool>,
 }
 
 impl VoiceService {
@@ -189,18 +176,16 @@ impl VoiceService {
         let setup = move || -> Result<Setup, Error> {
             let started = std::time::Instant::now();
             let model = Model::load(&config.model, &config.language)?;
-            let make: MakeRecognizer = Box::new(move |phrases: &Phrases| {
-                let texts = phrases.iter().map(|(_, p)| p.clone()).collect();
-                Box::new(PhraseRecognizer {
-                    recognizer: model.recognizer(texts),
-                    phrases: phrases.clone(),
-                })
-            });
             log::info!(
                 "voice: speech model {} loaded in {:?}",
                 config.model.display(),
                 started.elapsed()
             );
+            let decode: Decode = Box::new(move |audio: &[i16], phrases: &Phrases| {
+                let texts: Vec<String> = phrases.iter().map(|(_, p)| p.clone()).collect();
+                let text = model.recognize(audio, &texts);
+                matcher::hear(&text, phrases, model.language())
+            });
             // Chosen microphones already reported missing: said once, not on every reopen.
             let mut reported = HashSet::new();
             let open: OpenMicrophone = Box::new(move |microphone, gain, sink| {
@@ -219,7 +204,7 @@ impl VoiceService {
                     looked: Instant::now(),
                 }) as Box<dyn Mic>)
             });
-            Ok((make, open))
+            Ok((decode, open))
         };
         Self::spawn(setup, settings, phrases, events)
     }
@@ -233,25 +218,53 @@ impl VoiceService {
         let (requests, inbox) = mpsc::channel();
         let set_up = Arc::new(AtomicBool::new(false));
         let done = set_up.clone();
+        let quit = Arc::new(AtomicBool::new(false));
+        let quitting = quit.clone();
         let thread = std::thread::Builder::new()
             .name("gob-voice".into())
             .spawn(move || {
                 crate::platform::lower_priority();
                 match setup() {
-                    Ok((make, open)) => {
+                    Ok((decode, open)) => {
                         done.store(true, Ordering::Release);
-                        let _ = events.send(VoiceEvent::Ready);
+                        let phrases = Arc::new(phrases);
+                        let latest = Arc::new(Mutex::new(phrases.clone()));
+                        let pending = Arc::new(AtomicUsize::new(0));
+                        let (jobs, queue) = mpsc::channel();
+                        let decoder = Decoder {
+                            decode,
+                            min_confidence: settings.min_confidence,
+                            events: events.clone(),
+                            latest: latest.clone(),
+                            pending: pending.clone(),
+                            quit: quitting,
+                        };
+                        // Ends by itself once the worker has gone; nobody waits for it.
+                        let spawned = std::thread::Builder::new()
+                            .name("gob-voice-decode".into())
+                            .spawn(move || {
+                                crate::platform::lower_priority();
+                                decoder.run(&queue);
+                            });
+                        if let Err(e) = spawned {
+                            log::error!("voice commands off: {e}");
+                            let _ = events.send(VoiceEvent::Failed(e.to_string()));
+                            return;
+                        }
                         let worker = Worker {
-                            make,
+                            jobs,
+                            pending,
+                            latest,
                             open,
                             settings,
-                            phrases: Arc::new(phrases),
+                            phrases,
                             events,
                             mics: HashMap::new(),
                             warm: Vec::new(),
                             retry: HashMap::new(),
                             checked: Instant::now(),
                         };
+                        let _ = worker.events.send(VoiceEvent::Ready);
                         worker.run(&inbox);
                     }
                     Err(e) => {
@@ -266,6 +279,7 @@ impl VoiceService {
             requests: Some(requests),
             thread,
             set_up,
+            quit,
         }
     }
 
@@ -279,7 +293,8 @@ impl VoiceService {
         });
     }
 
-    /// Listens for these phrases from the next utterance on; one under way keeps its own.
+    /// Listens for these phrases from the next utterance on. One under way keeps its own, unless
+    /// it began before the last one was reported: then it could not know better and takes these.
     pub fn set_phrases(&self, phrases: Vec<(u32, String)>) {
         self.send(Request::Phrases(phrases));
     }
@@ -304,8 +319,10 @@ impl VoiceService {
 
 impl Drop for VoiceService {
     /// Waits for the thread to close the microphones, unless it is still loading the model
-    /// (seconds on a slow disk): then it is left to end by itself once loaded.
+    /// (seconds on a slow disk): then it is left to end by itself once loaded. An utterance not
+    /// decoded yet is dropped; one being decoded is not waited for and not reported.
     fn drop(&mut self) {
+        self.quit.store(true, Ordering::Release);
         self.requests = None;
         if let Some(t) = self.thread.take()
             && self.set_up.load(Ordering::Acquire)
@@ -322,12 +339,15 @@ struct Settings {
     keep_open: bool,
 }
 
-/// An utterance being heard.
+/// An utterance being heard, then waiting to be decoded.
 struct Utterance {
-    recognizer: Box<dyn Recognize>,
-    /// The phrases the recognizer was made for: its result is an index into them.
+    audio: Vec<i16>,
+    /// The phrases it is decoded with.
     phrases: Phrases,
-    /// Samples fed since listening started (the pre-roll not counted).
+    /// It began before the one before it was reported: `phrases` may be out of date by the time
+    /// it is decoded, and the latest are taken instead.
+    follows: bool,
+    /// Samples taken in since listening started (the pre-roll not counted).
     samples: usize,
     /// Loudest of them.
     peak: u16,
@@ -359,7 +379,7 @@ impl OpenMic {
                     u.samples += s.len();
                     let peak = s.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0);
                     u.peak = u.peak.max(peak);
-                    u.recognizer.feed(s);
+                    u.audio.extend_from_slice(s);
                 }
                 None => {
                     self.recent.extend(&s);
@@ -371,8 +391,72 @@ impl OpenMic {
     }
 }
 
+/// Decodes utterances one after the other, on a thread of its own.
+struct Decoder {
+    decode: Decode,
+    min_confidence: f32,
+    events: Sender<VoiceEvent>,
+    latest: Arc<Mutex<Phrases>>,
+    pending: Arc<AtomicUsize>,
+    quit: Arc<AtomicBool>,
+}
+
+impl Decoder {
+    fn run(&self, queue: &Receiver<Utterance>) {
+        for utterance in queue {
+            if self.quit.load(Ordering::Acquire) {
+                return;
+            }
+            self.report(utterance);
+            self.pending.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
+    /// Reports what was said in `u`.
+    fn report(&self, u: Utterance) {
+        let phrases = if u.follows {
+            self.latest
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        } else {
+            u.phrases
+        };
+        let heard = (self.decode)(&u.audio, &phrases);
+        if self.quit.load(Ordering::Acquire) {
+            return;
+        }
+        let command = heard
+            .phrase
+            .filter(|_| heard.confidence >= self.min_confidence)
+            .and_then(|i| phrases.get(i))
+            .map(|(id, _)| *id);
+        log::debug!(
+            "voice: {:.1} s, loudest {:.2}: heard {:?} ({:.2}) -> {}",
+            u.samples as f32 / crate::SAMPLE_RATE as f32,
+            f32::from(u.peak) / f32::from(i16::MAX),
+            heard.text,
+            heard.confidence,
+            command.map_or("nothing".to_string(), |c| format!("command {c}"))
+        );
+        let _ = self.events.send(VoiceEvent::Heard {
+            command,
+            text: heard.text,
+            confidence: heard.confidence,
+        });
+        if command.is_some() {
+            std::thread::sleep(SETTLE);
+        }
+    }
+}
+
 struct Worker {
-    make: MakeRecognizer,
+    /// Utterances to decode.
+    jobs: Sender<Utterance>,
+    /// How many of them are not reported yet.
+    pending: Arc<AtomicUsize>,
+    /// `phrases`, for the decoder.
+    latest: Arc<Mutex<Phrases>>,
     open: OpenMicrophone,
     settings: Settings,
     phrases: Phrases,
@@ -431,9 +515,14 @@ impl Worker {
                 self.check();
             }
         }
-        self.warm.clear();
-        for microphone in self.mics.keys().cloned().collect::<Vec<_>>() {
-            self.finish(&microphone);
+        // Nobody waits for what is being said any more: it is dropped, not decoded.
+        for (microphone, open) in self.mics.drain() {
+            if open.utterance.is_some() {
+                let _ = self.events.send(VoiceEvent::Listening {
+                    microphone,
+                    on: false,
+                });
+            }
         }
     }
 
@@ -447,7 +536,10 @@ impl Worker {
                 microphone,
                 on: false,
             } => self.stop(&microphone),
-            Request::Phrases(phrases) => self.phrases = Arc::new(phrases),
+            Request::Phrases(phrases) => {
+                self.phrases = Arc::new(phrases);
+                *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = self.phrases.clone();
+            }
             Request::Gain(gain) => self.settings.gain = gain,
             Request::Microphones(microphones) => {
                 self.warm = if self.settings.keep_open {
@@ -604,9 +696,9 @@ impl Worker {
     }
 
     fn start(&mut self, microphone: String) {
-        // Pressed again right after letting go: a new utterance.
+        // Pressed again right after letting go: a new utterance, on the microphone as it is open.
         if self.ends(&microphone).is_some() {
-            self.finish(&microphone);
+            self.end_utterance(&microphone);
         }
         if self
             .mics
@@ -615,18 +707,16 @@ impl Worker {
         {
             return;
         }
-        let mut recognizer = (self.make)(&self.phrases);
         if let Err(e) = self.open_mic(&microphone) {
             log::error!("voice: {e}");
             return;
         }
         let mic = self.mics.get_mut(&microphone).expect("just opened");
         mic.take_audio();
-        let recent: Vec<i16> = mic.recent.drain(..).collect();
-        recognizer.feed(&recent);
         mic.utterance = Some(Utterance {
-            recognizer,
+            audio: mic.recent.drain(..).collect(),
             phrases: self.phrases.clone(),
+            follows: self.pending.load(Ordering::Acquire) > 0,
             samples: 0,
             peak: 0,
             ends: None,
@@ -671,18 +761,23 @@ impl Worker {
         }
     }
 
-    /// Ends the utterance and reports what was heard.
+    /// Ends the utterance and closes the microphone unless it is kept open.
     fn finish(&mut self, microphone: &str) {
+        self.end_utterance(microphone);
+        if !self.warm.iter().any(|m| m == microphone) {
+            self.mics.remove(microphone);
+        }
+    }
+
+    /// Ends the utterance and hands it to the decoder, which reports what was heard.
+    fn end_utterance(&mut self, microphone: &str) {
         let Some(mic) = self.mics.get_mut(microphone) else {
             return;
         };
         mic.take_audio();
-        let Some(mut u) = mic.utterance.take() else {
+        let Some(u) = mic.utterance.take() else {
             return;
         };
-        if !self.warm.iter().any(|m| m == microphone) {
-            self.mics.remove(microphone);
-        }
         let _ = self.events.send(VoiceEvent::Listening {
             microphone: microphone.to_string(),
             on: false,
@@ -690,7 +785,6 @@ impl Worker {
         if u.samples < MIN_SAMPLES {
             return;
         }
-        let loudest = f32::from(u.peak) / f32::from(i16::MAX);
         if u.peak == 0 {
             log::warn!(
                 "voice: microphone {:?} gave only silence: muted, its level at 0, blocked by the \
@@ -698,24 +792,8 @@ impl Worker {
                 microphone
             );
         }
-        let heard = u.recognizer.finish();
-        let command = heard
-            .phrase
-            .filter(|_| heard.confidence >= self.settings.min_confidence)
-            .and_then(|i| u.phrases.get(i))
-            .map(|(id, _)| *id);
-        log::debug!(
-            "voice: {:.1} s, loudest {loudest:.2}: heard {:?} ({:.2}) -> {}",
-            u.samples as f32 / crate::SAMPLE_RATE as f32,
-            heard.text,
-            heard.confidence,
-            command.map_or("nothing".to_string(), |c| format!("command {c}"))
-        );
-        let _ = self.events.send(VoiceEvent::Heard {
-            command,
-            text: heard.text,
-            confidence: heard.confidence,
-        });
+        self.pending.fetch_add(1, Ordering::AcqRel);
+        let _ = self.jobs.send(u);
     }
 }
 

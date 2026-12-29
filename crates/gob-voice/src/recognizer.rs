@@ -1,7 +1,6 @@
 //! Offline speech recognition with tinyasr (`vendor/tinyasr`, pure Rust, built in). Push to talk:
-//! [`Recognizer::feed`] keeps the audio while the button is held, [`Recognizer::finish`] decodes
-//! it once, leaning towards the phrases it was made with, and returns the text. Which phrase that
-//! text means is up to the caller (`matcher`).
+//! [`Model::recognize`] decodes a whole utterance once, leaning towards the phrases it is given, and
+//! returns the text. Which phrase that text means is up to the caller (`matcher`).
 
 use std::io::Read;
 use std::path::Path;
@@ -62,45 +61,30 @@ impl Model {
         })
     }
 
-    /// A recognizer for one utterance, leaning towards `phrases`.
-    pub fn recognizer(&self, phrases: Vec<String>) -> Recognizer {
-        Recognizer {
-            model: self.clone(),
-            phrases,
-            samples: Vec::new(),
-        }
-    }
-}
-
-/// One utterance.
-pub struct Recognizer {
-    model: Model,
-    phrases: Vec<String>,
-    samples: Vec<f32>,
-}
-
-impl Recognizer {
-    /// Adds 16 kHz mono audio.
-    pub fn feed(&mut self, samples: &[i16]) {
-        self.samples
-            .extend(samples.iter().map(|&s| f32::from(s) / 32768.0));
+    /// The language it was loaded for.
+    pub fn language(&self) -> &str {
+        &self.language
     }
 
-    /// Decodes the audio fed so far; empty when there was no speech in it.
-    pub fn finish(&mut self) -> String {
-        let samples = std::mem::take(&mut self.samples);
-        if self.phrases.len() <= MAX_PHRASES {
-            return self.decode(&samples, &self.phrases);
+    /// What was said in `audio` (16 kHz mono), leaning towards `phrases`; empty when there was no
+    /// speech in it.
+    pub fn recognize(&self, audio: &[i16], phrases: &[String]) -> String {
+        let samples: Vec<f32> = audio.iter().map(|&s| f32::from(s) / 32768.0).collect();
+        let phrases: Vec<String> = phrases.iter().flat_map(|p| spellings(p)).collect();
+        if phrases.len() <= MAX_PHRASES {
+            return self.decode(&samples, &phrases);
         }
         // More phrases than fit: what it sounds like without any picks those that matter.
         let heard = self.decode(&samples, &[]);
-        let closest = matcher::closest(&heard, &self.phrases, MAX_PHRASES);
+        if matcher::normalize(&heard, &self.language).is_empty() {
+            return String::new(); // no speech: leaning would turn a noise into some phrase
+        }
+        let closest = matcher::closest(&heard, &phrases, MAX_PHRASES, &self.language);
         self.decode(&samples, &closest)
     }
 
     fn decode(&self, samples: &[f32], phrases: &[String]) -> String {
-        let model = &self.model;
-        let Ok(mut decoding) = tinyasr::Transcription::new(&model.models, &model.language, BEAM)
+        let Ok(mut decoding) = tinyasr::Transcription::new(&self.models, &self.language, BEAM)
         else {
             return String::new(); // the language was checked in `load`
         };
@@ -121,9 +105,40 @@ impl Recognizer {
     }
 }
 
+/// How the recognizer may write `phrase`: tinyasr leans only towards text it could write itself, so
+/// punctuation goes; a word with a hyphen inside counts as written with it and as two words.
+fn spellings(phrase: &str) -> Vec<String> {
+    let clean = |keep: &[char]| -> String {
+        let words: Vec<&str> = phrase
+            .split(|c: char| !c.is_alphanumeric() && !keep.contains(&c))
+            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+            .filter(|w| !w.is_empty())
+            .collect();
+        words.join(" ").replace('\u{2019}', "'")
+    };
+    let mut found = vec![clean(&['\'', '\u{2019}'])];
+    let hyphens = clean(&['\'', '\u{2019}', '-']);
+    if hyphens != found[0] {
+        found.push(hyphens);
+    }
+    found.retain(|p| !p.is_empty());
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phrases_are_spelled_as_they_are_written_down() {
+        assert_eq!(spellings("Gear down!"), ["Gear down"]);
+        assert_eq!(
+            spellings("auto-pilot, on"),
+            ["auto pilot on", "auto-pilot on"]
+        );
+        assert_eq!(spellings("l\u{2019}avion - 'go'"), ["l'avion go"]);
+        assert!(spellings("...").is_empty());
+    }
 
     #[test]
     fn a_broken_model_is_an_error() {

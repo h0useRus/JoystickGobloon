@@ -181,9 +181,11 @@ branch (16.x) - read it for behavior. Work on ONE crate per session.
   and level; recognizer.rs = tinyasr (GPL 3, pure Rust, built in; vendored in vendor/tinyasr, see its VENDORED.md for why and
   how to update): audio kept while the button is held + 0.3 s (`POST_ROLL` in service.rs), decoded once with 0.5 s of silence
   on each side, leaning towards the commands' phrases (`PHRASE_SCORE`, at most 64: with more, a first decode without phrases
-  picks the closest); Silero VAD embedded; matcher.rs = text -> phrase by character edit distance, confidence lowered when
+  picks the closest); Silero VAD embedded; matcher.rs = text -> phrase by character edit distance (numbers up to 20 as
+  words of the language: the models write digits or words as they like), confidence lowered when
   two phrases are close; models.rs = one model per language (en + ru and de + fr share one; .tzf.gz from tinyasr's repository
-  at the vendored `COMMIT`, SHA-256 pinned), downloaded into `<data dir>/voice`; service.rs = `VoiceService`
+  at the vendored `COMMIT`, SHA-256 pinned), downloaded into `<data dir>/voice`; service.rs = `VoiceService` (a
+  second thread decodes, so audio and presses never wait for it)
   thread below normal priority (keeps the profile's microphones open by default: some are silent 1-2 s after
   opening). Profile side: gob-core voice.rs (`VOICE_GUID`, input type `voice`, `<voice-commands>`, action
   `voice-input`); engine `Output::voice_listen` + `Engine::voice_command`. Example `speech_bench` (load time,

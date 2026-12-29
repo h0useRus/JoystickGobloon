@@ -89,10 +89,8 @@ fn main() {
             .iter()
             .map(|&s| (f32::from(s) * gain).clamp(-32768.0, 32767.0) as i16)
             .collect();
-        let mut r = loaded.recognizer(list.clone());
-        r.feed(&samples);
         let t = Instant::now();
-        let text = r.finish();
+        let text = loaded.recognize(&samples, &list);
         let seconds = samples.len() as f32 / SAMPLE_RATE as f32;
         rtf.push(t.elapsed().as_secs_f32() / seconds);
         Some(text)
@@ -105,8 +103,8 @@ fn main() {
             let name = file.file_name().unwrap().to_string_lossy().to_string();
             let line: Option<usize> = name.split('-').nth(1).and_then(|n| n.parse().ok());
             let Some(text) = hear(&file) else { continue };
-            let found =
-                matcher::best(&text, &commands(&list)).filter(|&(_, c)| c >= MIN_CONFIDENCE);
+            let found = matcher::best(&text, &commands(&list), loaded.language())
+                .filter(|&(_, c)| c >= MIN_CONFIDENCE);
             let shown = found.map_or("-".to_string(), |(i, c)| format!("{} ({c:.2})", list[i]));
             if name.starts_with("phrases-") {
                 total += 1;
@@ -192,11 +190,9 @@ fn talk(model: &Model, list: &[String], gain: f32, save: Option<&Path>) {
             samples.len() as f32 / SAMPLE_RATE as f32,
             f32::from(peak) / f32::from(i16::MAX)
         );
-        let mut r = model.recognizer(list.to_vec());
-        r.feed(&samples);
         let t = Instant::now();
-        let text = r.finish();
-        let shown = match matcher::best(&text, &commands(list)) {
+        let text = model.recognize(&samples, list);
+        let shown = match matcher::best(&text, &commands(list), model.language()) {
             Some((i, c)) if c >= MIN_CONFIDENCE => format!("{} ({c:.2})", list[i]),
             Some((i, c)) => format!("nothing (closest {} at {c:.2})", list[i]),
             None => "nothing".to_string(),
