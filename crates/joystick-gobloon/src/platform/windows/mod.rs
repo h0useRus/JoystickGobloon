@@ -130,10 +130,23 @@ impl super::Desktop for Desktop {
         window::visible(w) && !window::in_tray(w)
     }
 
-    /// Empties the working set: Task Manager's memory column drops to what the tray frames
-    /// touch; the rest comes back from the page file when it is used again.
+    /// Has the heaps give their free pages back, then empties the working set: Task
+    /// Manager's memory column drops to what the tray frames touch; the rest comes back from the page file when it is used again.
     fn trim_memory() {
+        use windows::Win32::System::Memory::{HeapOptimizeResources, HeapSetInformation};
         use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+        /// HEAP_OPTIMIZE_RESOURCES_INFORMATION: its version (1) and flags (none).
+        const INFO: [u32; 2] = [1, 0];
+        // SAFETY: no heap = all heaps of the process; `INFO` is laid out as the structure
+        // this class takes, its size is passed along.
+        unsafe {
+            let _ = HeapSetInformation(
+                None,
+                HeapOptimizeResources,
+                Some(INFO.as_ptr().cast()),
+                size_of_val(&INFO),
+            );
+        }
         // SAFETY: the current process's pseudo handle; (-1, -1) asks to empty the working set.
         unsafe {
             let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);

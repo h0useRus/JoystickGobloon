@@ -145,6 +145,8 @@ pub struct JoystickGobloonApp {
     cloak_click: Option<f64>,
     /// Memory and CPU the program uses, for the status bar and the overlay.
     usage: crate::usage::UsageMeter,
+    /// The box asking for a star on GitHub.
+    star: gob_ui::StarPrompt,
     /// Asking whether to switch device hiding to this state.
     cloak_confirm: Option<bool>,
     /// The user already agreed to close without saving.
@@ -166,8 +168,8 @@ pub struct JoystickGobloonApp {
     /// The page shown, whether the window was in the tray and whether the Game and Input viewer
     /// pages had their own windows, last frame ([`Self::release_unseen`]).
     shown: (Page, bool, bool, bool),
-    /// In the tray: when to look at the memory next, and how much was left after the last
-    /// trim (`None` before the first).
+    /// In the tray or behind another program: when to look at the memory next, and how much was
+    /// left after the last trim (`None` before the first).
     trim: Option<(std::time::Instant, Option<u64>)>,
     /// The window was shown from outside winit (tray, second start): sync it next frame.
     restored: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -401,6 +403,9 @@ impl JoystickGobloonApp {
             gremlin_dont_ask: false,
             cloak_click: None,
             usage: Default::default(),
+            star: gob_ui::StarPrompt::new(
+                crate::settings::data_dir().map(std::path::Path::to_path_buf),
+            ),
             cloak_confirm: None,
             allow_close: false,
             was_minimized: false,
@@ -592,20 +597,32 @@ impl JoystickGobloonApp {
     /// loaded lets go of its memory, and loads again when they are shown. Only on the change,
     /// so text that needs a released font loads it once and keeps it. A while after going to
     /// the tray, the memory left unused goes back to the system, and again whenever it grew
-    /// there (a profile started from the tray, a speech model loaded after the first trim).
+    /// there (a profile started from the tray, a speech model loaded after the first trim); once
+    /// also when the window stays open but another program (a game) is in front.
     fn release_unseen(&mut self, ctx: &egui::Context) {
         use std::time::Duration;
         /// Long enough for the frames that free the released textures and fonts.
         const TRIM_AFTER: Duration = Duration::from_secs(3);
-        /// How often the memory is looked at in the tray: one frame, a cheap system call.
+        /// Switching to another program for a moment keeps everything at hand.
+        const TRIM_BEHIND: Duration = Duration::from_secs(20);
+        /// How often the memory is looked at then: one frame, a cheap system call.
         const TRIM_EVERY: Duration = Duration::from_secs(30);
         /// Growth since the last trim that trims again.
         const TRIM_GROWTH: u64 = 24 << 20;
         let in_tray = self.main_window.is_some_and(crate::platform::in_tray);
         let now = std::time::Instant::now();
+        // Where the system does not tell the window in front, only the tray counts.
+        let behind =
+            crate::platform::front_window().is_some_and(|w| !crate::platform::own_window(w));
+        if behind && !in_tray && self.trim.is_none() {
+            self.trim = Some((now + TRIM_BEHIND, None));
+        }
         if let Some((at, floor)) = self.trim {
-            if !in_tray {
+            if !in_tray && !behind {
                 self.trim = None;
+            } else if !in_tray && floor.is_some() {
+                // Trimmed once: the window is still drawn, so what it needs came back, and
+                // trimming again and again would only slow the program down.
             } else if now >= at {
                 let memory = || crate::platform::usage().map(|u| u.memory);
                 let mut after = floor;
@@ -615,7 +632,8 @@ impl JoystickGobloonApp {
                     crate::platform::trim_memory();
                     after = memory();
                 }
-                self.trim = Some((now + TRIM_EVERY, after));
+                // Behind another program it is done with either way.
+                self.trim = Some((now + TRIM_EVERY, after.or((!in_tray).then_some(0))));
                 ctx.request_repaint_after(TRIM_EVERY);
             } else {
                 ctx.request_repaint_after(at - now);
@@ -2881,6 +2899,8 @@ impl eframe::App for JoystickGobloonApp {
         crate::mapping::download::set_alpha(
             self.settings.update_channel == crate::settings::UpdateChannel::Alpha,
         );
+        // Here too: nothing is drawn while the window is in the tray.
+        self.star.watch(ctx);
         self.sync_activation();
         self.release_unseen(ctx);
         self.set_hid_rules();
@@ -3565,6 +3585,19 @@ impl eframe::App for JoystickGobloonApp {
                 loaded.refresh();
                 self.edited = Some(std::time::Instant::now());
             }
+        }
+        let texts = gob_ui::StarTexts {
+            title: &self.i18n.tr("star-title"),
+            text: &self.i18n.tr("star-text"),
+            star: &self.i18n.tr("star-open"),
+            later: &self.i18n.tr("star-later"),
+        };
+        // Not while a press is being recorded: a click on the box would become the input (as a
+        // modifier it would block the left mouse button everywhere). Above the status bar.
+        let capturing = crate::key_capture::recording(ctx)
+            || (self.show_modifiers && self.modifiers_window.capturing());
+        if !capturing {
+            self.star.show(ctx, 24.0, settings_view::REPO_URL, &texts);
         }
         self.unsaved_dialog(ctx);
         self.switch_dialogs(ctx);

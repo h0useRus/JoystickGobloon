@@ -2125,7 +2125,7 @@ dependencies = [
 [[package]]
 name = "gob-i18n"
 version = "0.1.0"
-source = "git+https://github.com/h0useRus/gobloon-common-ui?branch=main#1e5c340628dd4045a2a7bad15ca8c506ab988ad2"
+source = "git+https://github.com/h0useRus/gobloon-common-ui?branch=main#ebcf6c7ed7c8dc6da79bdb91f5fdba112d531495"
 dependencies = [
  "fluent-bundle",
  "unic-langid",
@@ -2176,7 +2176,7 @@ dependencies = [
 [[package]]
 name = "gob-ui"
 version = "0.1.0"
-source = "git+https://github.com/h0useRus/gobloon-common-ui?branch=main#1e5c340628dd4045a2a7bad15ca8c506ab988ad2"
+source = "git+https://github.com/h0useRus/gobloon-common-ui?branch=main#ebcf6c7ed7c8dc6da79bdb91f5fdba112d531495"
 dependencies = [
  "egui 0.37.0",
  "egui-phosphor",
@@ -2217,16 +2217,15 @@ version = "0.6.0"
 dependencies = [
  "bzip2",
  "cpal",
+ "flate2",
  "libc",
  "libloading 0.9.1",
  "log",
- "serde",
- "serde_json",
  "sha2",
  "tar",
+ "tinyasr",
  "ureq",
  "windows",
- "zip",
 ]
 
 [[package]]
@@ -4922,6 +4921,10 @@ dependencies = [
  "bytemuck",
  "strict-num",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

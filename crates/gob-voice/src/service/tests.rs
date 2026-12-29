@@ -8,25 +8,47 @@ type Unplugged = Arc<Mutex<HashSet<String>>>;
 /// How every open microphone reports itself, unless unplugged.
 type Reports = Arc<Mutex<HashMap<String, Health>>>;
 
-/// Hears phrase `samples[0] - 1` with confidence `samples[1] / 100` of the first chunk fed
-/// that is not silence (`None` until then).
-struct Fake {
-    said: Option<(i16, i16)>,
+/// The first sample of a chunk [`Rig::say`] speaks: then come the phrase and the confidence.
+const SAID: i16 = 12_345;
+
+/// Hears the first phrase said in the audio, `None` when nothing was.
+fn fake_decode(audio: &[i16]) -> Heard {
+    let said = audio.iter().position(|s| *s == SAID);
+    let (phrase, confidence) = said.map_or((0, 0), |i| (audio[i + 1], audio[i + 2]));
+    Heard {
+        phrase: usize::try_from(phrase - 1).ok(),
+        text: format!("phrase {phrase}"),
+        confidence: f32::from(confidence) / 100.0,
+    }
 }
 
-impl Recognize for Fake {
-    fn feed(&mut self, samples: &[i16]) {
-        if self.said.is_none() && samples.len() > 1 && (samples[0], samples[1]) != (0, 0) {
-            self.said = Some((samples[0], samples[1]));
+/// Hears like [`fake_decode`], taking `slow` for it; counts its loads.
+struct FakeSpeech {
+    slow: Arc<Mutex<Duration>>,
+    loads: Arc<Mutex<usize>>,
+    /// Loading fails.
+    broken: Arc<AtomicBool>,
+    loaded: bool,
+}
+
+impl Recognize for FakeSpeech {
+    fn load(&mut self) -> Result<(), Error> {
+        if self.broken.load(Ordering::Acquire) {
+            return Err(Error::Model("gone".into()));
         }
+        if !self.loaded {
+            *self.loads.lock().unwrap() += 1;
+        }
+        self.loaded = true;
+        Ok(())
     }
-    fn finish(&mut self) -> Heard {
-        let (phrase, confidence) = self.said.unwrap_or_default();
-        Heard {
-            phrase: usize::try_from(phrase - 1).ok(),
-            text: format!("phrase {phrase}"),
-            confidence: f32::from(confidence) / 100.0,
-        }
+    fn unload(&mut self) {
+        self.loaded = false;
+    }
+    fn hear(&mut self, audio: &[i16], _: &Phrases) -> Heard {
+        let time = *self.slow.lock().unwrap();
+        std::thread::sleep(time);
+        fake_decode(if self.loaded { audio } else { &[] })
     }
 }
 
@@ -61,7 +83,16 @@ struct Rig {
     attempts: Arc<Mutex<usize>>,
     /// The gain of each microphone opened.
     gains: Arc<Mutex<Vec<f32>>>,
+    /// How long decoding an utterance takes.
+    slow: Arc<Mutex<Duration>>,
+    /// How often the model was loaded.
+    loads: Arc<Mutex<usize>>,
+    /// The model cannot be loaded.
+    broken: Arc<AtomicBool>,
 }
+
+/// How long the model stays loaded in tests.
+const IDLE: Duration = Duration::from_millis(500);
 
 impl Rig {
     fn new(phrases: &[(u32, &str)]) -> Self {
@@ -83,9 +114,17 @@ impl Rig {
         let (s, u, g) = (sinks.clone(), unplugged.clone(), gains.clone());
         let refused: Unplugged = Arc::default();
         let (h, a, f) = (reports.clone(), attempts.clone(), refused.clone());
+        let slow: Arc<Mutex<Duration>> = Arc::default();
+        let loads: Arc<Mutex<usize>> = Arc::default();
+        let broken: Arc<AtomicBool> = Arc::default();
+        let mut speech = FakeSpeech {
+            slow: slow.clone(),
+            loads: loads.clone(),
+            broken: broken.clone(),
+            loaded: false,
+        };
         let setup = move || -> Result<Setup, Error> {
-            let make: MakeRecognizer =
-                Box::new(|_| Ok(Box::new(Fake { said: None }) as Box<dyn Recognize>));
+            speech.load()?;
             let open: OpenMicrophone = Box::new(move |microphone, gain, sink| {
                 *a.lock().unwrap() += 1;
                 if microphone == "broken"
@@ -99,7 +138,7 @@ impl Rig {
                 let mic = FakeMic(microphone.to_string(), s.clone(), u.clone(), h.clone());
                 Ok(Box::new(mic) as Box<dyn Mic>)
             });
-            Ok((make, open))
+            Ok((Box::new(speech), open))
         };
         let phrases = phrases.iter().map(|(id, p)| (*id, p.to_string())).collect();
         let settings = Settings {
@@ -107,7 +146,7 @@ impl Rig {
             min_confidence: 0.5,
             keep_open,
         };
-        let service = VoiceService::spawn(setup, settings, phrases, tx);
+        let service = VoiceService::spawn(setup, settings, IDLE, phrases, tx);
         let rig = Self {
             service,
             events,
@@ -117,6 +156,9 @@ impl Rig {
             refused,
             attempts,
             gains,
+            slow,
+            loads,
+            broken,
         };
         assert_eq!(rig.next(), VoiceEvent::Ready);
         rig
@@ -131,8 +173,9 @@ impl Rig {
     /// Says phrase `phrase` (1-based, 0 = none) with `confidence` percent into `microphone`.
     fn say(&self, microphone: &str, phrase: i16, confidence: i16, samples: usize) {
         let mut audio = vec![0i16; samples];
-        audio[0] = phrase;
-        audio[1] = confidence;
+        if (phrase, confidence) != (0, 0) {
+            audio[..3].copy_from_slice(&[SAID, phrase, confidence]);
+        }
         let mut sinks = self.sinks.lock().unwrap();
         (sinks.get_mut(microphone).expect("open"))(&audio);
     }
@@ -283,6 +326,7 @@ fn dropping_does_not_wait_for_the_model() {
             min_confidence: 0.5,
             keep_open: false,
         },
+        IDLE,
         Vec::new(),
         tx,
     );
@@ -314,6 +358,7 @@ fn a_failed_setup_is_reported() {
             min_confidence: 0.5,
             keep_open: true,
         },
+        IDLE,
         Vec::new(),
         tx,
     );
@@ -353,6 +398,150 @@ fn a_word_started_before_the_press_is_heard() {
     rig.service.listen("", false);
     rig.opened("", false);
     assert_eq!(rig.next(), heard(Some(3), 3, 1.0));
+}
+
+#[test]
+fn a_word_ending_after_the_button_is_heard() {
+    let rig = Rig::new(&[(1, "a"), (2, "b")]);
+    rig.service.listen("", true);
+    rig.opened("", true);
+    rig.say("", 0, 0, MIN_SAMPLES);
+    rig.service.listen("", false);
+    std::thread::sleep(POST_ROLL / 3);
+    rig.say("", 2, 100, 1_000);
+    rig.opened("", false);
+    assert_eq!(rig.next(), heard(Some(2), 2, 1.0));
+}
+
+#[test]
+fn pressing_again_right_away_starts_a_new_utterance() {
+    let rig = Rig::new(&[(1, "a"), (2, "b")]);
+    // The new utterance starts without waiting for the first to be decoded.
+    *rig.slow.lock().unwrap() = Duration::from_millis(200);
+    rig.service.listen("", true);
+    rig.opened("", true);
+    rig.say("", 1, 100, MIN_SAMPLES);
+    rig.service.listen("", false);
+    rig.service.listen("", true);
+    rig.opened("", false);
+    rig.opened("", true);
+    assert_eq!(rig.next(), heard(Some(1), 1, 1.0));
+    rig.say("", 2, 100, MIN_SAMPLES);
+    rig.service.listen("", false);
+    rig.opened("", false);
+    assert_eq!(rig.next(), heard(Some(2), 2, 1.0));
+}
+
+#[test]
+fn a_command_said_while_the_last_one_is_decoded_is_heard_whole() {
+    let rig = Rig::warm(&[(1, "a"), (2, "b")]);
+    rig.service.set_microphones(vec!["".into()]);
+    rig.open_mics(&[""]);
+    *rig.slow.lock().unwrap() = Duration::from_millis(700);
+    rig.service.listen("", true);
+    rig.opened("", true);
+    rig.say("", 1, 100, MIN_SAMPLES);
+    rig.service.listen("", false);
+    rig.opened("", false);
+    // The first is being decoded: more than the pre-roll is said and the button let go.
+    rig.service.listen("", true);
+    rig.opened("", true);
+    rig.say("", 2, 100, MIN_SAMPLES);
+    rig.say("", 0, 0, 2 * PRE_ROLL);
+    rig.service.listen("", false);
+    rig.opened("", false);
+    assert_eq!(rig.next(), heard(Some(1), 1, 1.0));
+    assert_eq!(rig.next(), heard(Some(2), 2, 1.0));
+}
+
+#[test]
+fn a_press_before_the_group_opened_hears_what_is_in_it() {
+    let rig = Rig::new(&[(1, "radio"), (2, "gear")]);
+    *rig.slow.lock().unwrap() = Duration::from_millis(300);
+    rig.service.listen("", true);
+    rig.opened("", true);
+    rig.say("", 1, 100, MIN_SAMPLES);
+    rig.service.listen("", false);
+    rig.opened("", false);
+    rig.service.listen("", true);
+    rig.opened("", true);
+    rig.say("", 1, 100, MIN_SAMPLES);
+    assert_eq!(rig.next(), heard(Some(1), 1, 1.0), "radio");
+    rig.service.set_phrases(vec![(9, "attack".into())]);
+    rig.service.listen("", false);
+    rig.opened("", false);
+    assert_eq!(rig.next(), heard(Some(9), 1, 1.0), "attack, in the group");
+}
+
+#[test]
+fn the_model_is_in_memory_only_around_commands() {
+    let rig = Rig::new(&[(1, "a")]);
+    let loads = || *rig.loads.lock().unwrap();
+    assert_eq!(rig.utterance("", 1, 100), heard(Some(1), 1, 1.0));
+    assert_eq!(rig.utterance("", 1, 100), heard(Some(1), 1, 1.0));
+    assert_eq!(loads(), 1, "still loaded for the second command");
+    std::thread::sleep(IDLE * 2);
+    assert_eq!(rig.utterance("", 1, 100), heard(Some(1), 1, 1.0));
+    assert_eq!(loads(), 2, "unloaded in between");
+}
+
+#[test]
+fn the_model_stays_while_the_button_is_held() {
+    let rig = Rig::new(&[(1, "a")]);
+    rig.service.listen("", true);
+    std::thread::sleep(IDLE * 3);
+    rig.say("", 1, 100, MIN_SAMPLES);
+    rig.service.listen("", false);
+    while rig.next() != heard(Some(1), 1, 1.0) {}
+    assert_eq!(*rig.loads.lock().unwrap(), 1);
+}
+
+#[test]
+fn a_model_that_does_not_load_again_is_reported_once() {
+    let rig = Rig::new(&[(1, "a")]);
+    std::thread::sleep(IDLE * 2);
+    rig.broken.store(true, Ordering::Release);
+    let press = || {
+        rig.service.listen("", true);
+        std::thread::sleep(Duration::from_millis(50));
+        rig.say("", 1, 100, MIN_SAMPLES);
+        rig.service.listen("", false);
+        let mut events = Vec::new();
+        while !matches!(events.last(), Some(VoiceEvent::Heard { .. })) {
+            events.push(rig.next());
+        }
+        events
+    };
+    let failed = |events: &[VoiceEvent]| {
+        let failed = |e: &&VoiceEvent| matches!(e, VoiceEvent::Failed(_));
+        events.iter().filter(failed).count()
+    };
+    let first = press();
+    assert_eq!(failed(&first), 1);
+    assert_eq!(first.last(), Some(&heard(None, 0, 0.0)));
+    assert_eq!(failed(&press()), 0);
+    rig.broken.store(false, Ordering::Release);
+    let works = press();
+    assert!(works.contains(&VoiceEvent::Ready));
+    assert_eq!(works.last(), Some(&heard(Some(1), 1, 1.0)));
+}
+
+#[test]
+fn dropping_does_not_wait_for_decoding() {
+    let rig = Rig::new(&[(1, "a")]);
+    *rig.slow.lock().unwrap() = Duration::from_secs(2);
+    rig.service.listen("", true);
+    rig.opened("", true);
+    rig.say("", 1, 100, MIN_SAMPLES);
+    rig.service.listen("", false);
+    rig.opened("", false);
+    let Rig {
+        service, events, ..
+    } = rig;
+    let started = Instant::now();
+    drop(service);
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(events.recv().is_err(), "nothing is reported any more");
 }
 
 #[test]
