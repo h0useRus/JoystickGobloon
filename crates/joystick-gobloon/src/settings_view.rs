@@ -7,7 +7,7 @@ use crate::leds::{LedDevice, LedValue};
 use crate::settings::{LedDefault, LogLevel, Settings, Theme};
 use crate::style::{self, icon};
 
-const REPO_URL: &str = "https://github.com/h0useRus/JoystickGobloon";
+pub const REPO_URL: &str = "https://github.com/h0useRus/JoystickGobloon";
 const DONATE_URL: &str = "https://www.paypal.com/paypalme/h0userus";
 /// The author's name is not translated.
 const AUTHOR: &str = "Denis Ibragimov";

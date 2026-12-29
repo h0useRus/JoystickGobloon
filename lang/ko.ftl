@@ -659,6 +659,10 @@ about-virtual = 가상 조이스틱: { $backend }
 about-not-installed = 설치되지 않음
 about-gremlin = R14 이상의 Joystick Gremlin 프로필을 가져옵니다.
 about-license = GNU GPL 3 라이선스에 따른 무료 오픈 소스 소프트웨어입니다.
+star-title = Joystick Gobloon이 마음에 드시나요?
+star-text = GitHub의 별은 다른 사람들이 이 프로그램을 찾는 데 도움이 됩니다. Star 버튼은 페이지 오른쪽 위에 있습니다.
+star-open = 별 주기
+star-later = 다음에
 
 # Updates
 settings-check-updates = 시작할 때 새 버전을 확인하고 설치

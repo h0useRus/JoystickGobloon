@@ -659,6 +659,10 @@ about-virtual = 虚拟摇杆：{ $backend }
 about-not-installed = 未安装
 about-gremlin = 可导入 R14 及以后版本的 Joystick Gremlin 配置文件。
 about-license = 基于 GNU GPL 3 许可证的自由开源软件。
+star-title = 喜欢 Joystick Gobloon 吗？
+star-text = 在 GitHub 上点亮星标可以帮助更多人发现它。Star 按钮在页面右上角。
+star-open = 去点星标
+star-later = 下次再说
 
 # Updates
 settings-check-updates = 启动时检查新版本并安装
