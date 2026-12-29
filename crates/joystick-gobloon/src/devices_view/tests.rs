@@ -147,3 +147,30 @@ fn a_bindings_descriptions_come_from_its_root_label_and_description_actions() {
         ["Gear", "Landing gear toggle"]
     );
 }
+
+#[test]
+fn what_is_in_a_folded_voice_group_is_not_listed_at_the_top_level() {
+    let mut p = Profile::default();
+    let gear = p.add_voice_node(None, true);
+    let up = p.add_voice_node(Some(gear), false);
+    let lamp = p.add_voice_node(None, true);
+    let on = p.add_voice_node(Some(lamp), false);
+    // Every command has a binding, and so does one that was removed.
+    let removed = 99;
+    let bound = [gear, up, lamp, on, removed].map(|id| (Kind::Voice, id));
+    let order = |folded: &[u32]| -> Vec<(u32, usize)> {
+        voice_order(&p, &folded.iter().copied().collect(), bound.into_iter())
+            .into_iter()
+            .map(|((_, id), depth)| (id, depth))
+            .collect()
+    };
+    assert_eq!(
+        order(&[]),
+        [(gear, 0), (up, 1), (lamp, 0), (on, 1), (removed, 0)]
+    );
+    assert_eq!(
+        order(&[lamp]),
+        [(gear, 0), (up, 1), (lamp, 0), (removed, 0)]
+    );
+    assert_eq!(order(&[gear, lamp]), [(gear, 0), (lamp, 0), (removed, 0)]);
+}
