@@ -63,6 +63,13 @@ fn voice_order(
     order
 }
 
+/// Unfolds the groups command or group `id` is in, so the list shows it.
+fn reveal_voice(profile: &Profile, folded: &mut std::collections::HashSet<u32>, id: u32) {
+    for group in profile.voice_groups_of(id) {
+        folded.remove(&group.id);
+    }
+}
+
 /// How far each level of voice groups is indented on the Voice tab.
 const VOICE_INDENT: f32 = 18.0;
 
@@ -818,6 +825,9 @@ impl DevicesView {
                     .show(ui, |ui| {
                         let order: Vec<(Key, usize)> = match (is_voice(tab), profile) {
                             (true, Some(p)) => {
+                                if let Some((_, (Kind::Voice, id))) = &self.scroll_to {
+                                    reveal_voice(&p.profile, &mut self.voice_folded, *id);
+                                }
                                 voice_order(&p.profile, &self.voice_folded, rows.keys().copied())
                             }
                             _ => rows.keys().map(|k| (*k, 0)).collect(),
@@ -1203,8 +1213,10 @@ impl DevicesView {
         }
     }
 
-    /// Selects voice command or group `key` alone (the next frame finds it in the list).
+    /// Selects voice command or group `key` alone (the next frame finds it in the list, and
+    /// unfolds the groups it is in).
     fn select_voice(&mut self, key: Key) {
+        self.scroll_to = Some((gob_core::VOICE_GUID.to_string(), key));
         self.selected_input
             .insert(gob_core::VOICE_GUID.to_string(), key);
         self.voice_picked = vec![key.1];

@@ -486,6 +486,17 @@ fn the_model_is_in_memory_only_around_commands() {
 }
 
 #[test]
+fn the_model_stays_while_the_button_is_held() {
+    let rig = Rig::new(&[(1, "a")]);
+    rig.service.listen("", true);
+    std::thread::sleep(IDLE * 3);
+    rig.say("", 1, 100, MIN_SAMPLES);
+    rig.service.listen("", false);
+    while rig.next() != heard(Some(1), 1, 1.0) {}
+    assert_eq!(*rig.loads.lock().unwrap(), 1);
+}
+
+#[test]
 fn a_model_that_does_not_load_again_is_reported_once() {
     let rig = Rig::new(&[(1, "a")]);
     std::thread::sleep(IDLE * 2);

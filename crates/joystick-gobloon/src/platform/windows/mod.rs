@@ -130,8 +130,8 @@ impl super::Desktop for Desktop {
         window::visible(w) && !window::in_tray(w)
     }
 
-    /// Has the heaps give their free pages back, then empties the working set: Task Manager's memory column drops to what the tray frames
-    /// touch; the rest comes back from the page file when it is used again.
+    /// Has the heaps give their free pages back, then empties the working set: Task
+    /// Manager's memory column drops to what the tray frames touch; the rest comes back from the page file when it is used again.
     fn trim_memory() {
         use windows::Win32::System::Memory::{HeapOptimizeResources, HeapSetInformation};
         use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};

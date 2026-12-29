@@ -166,8 +166,8 @@ pub struct JoystickGobloonApp {
     /// The page shown, whether the window was in the tray and whether the Game and Input viewer
     /// pages had their own windows, last frame ([`Self::release_unseen`]).
     shown: (Page, bool, bool, bool),
-    /// In the tray or behind another program: when to look at the memory next, and how much was left after the last
-    /// trim (`None` before the first).
+    /// In the tray or behind another program: when to look at the memory next, and how much was
+    /// left after the last trim (`None` before the first).
     trim: Option<(std::time::Instant, Option<u64>)>,
     /// The window was shown from outside winit (tray, second start): sync it next frame.
     restored: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -592,8 +592,8 @@ impl JoystickGobloonApp {
     /// loaded lets go of its memory, and loads again when they are shown. Only on the change,
     /// so text that needs a released font loads it once and keeps it. A while after going to
     /// the tray, the memory left unused goes back to the system, and again whenever it grew
-    /// there (a profile started from the tray, a speech model loaded after the first trim); the
-    /// same when the window stays open but another program (a game) is in front.
+    /// there (a profile started from the tray, a speech model loaded after the first trim); once
+    /// also when the window stays open but another program (a game) is in front.
     fn release_unseen(&mut self, ctx: &egui::Context) {
         use std::time::Duration;
         /// Long enough for the frames that free the released textures and fonts.
@@ -615,6 +615,9 @@ impl JoystickGobloonApp {
         if let Some((at, floor)) = self.trim {
             if !in_tray && !behind {
                 self.trim = None;
+            } else if !in_tray && floor.is_some() {
+                // Trimmed once: the window is still drawn, so what it needs came back, and
+                // trimming again and again would only slow the program down.
             } else if now >= at {
                 let memory = || crate::platform::usage().map(|u| u.memory);
                 let mut after = floor;
@@ -624,7 +627,8 @@ impl JoystickGobloonApp {
                     crate::platform::trim_memory();
                     after = memory();
                 }
-                self.trim = Some((now + TRIM_EVERY, after));
+                // Behind another program it is done with either way.
+                self.trim = Some((now + TRIM_EVERY, after.or((!in_tray).then_some(0))));
                 ctx.request_repaint_after(TRIM_EVERY);
             } else {
                 ctx.request_repaint_after(at - now);

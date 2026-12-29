@@ -278,10 +278,12 @@ impl VoiceService {
                         let phrases = Arc::new(phrases);
                         let latest = Arc::new(Mutex::new(phrases.clone()));
                         let pending = Arc::new(AtomicUsize::new(0));
+                        let speaking = Arc::new(());
                         let (jobs, queue) = mpsc::channel();
                         let decoder = Decoder {
                             speech,
                             idle,
+                            speaking: speaking.clone(),
                             failed: false,
                             min_confidence: settings.min_confidence,
                             events: events.clone(),
@@ -303,6 +305,7 @@ impl VoiceService {
                         }
                         let worker = Worker {
                             jobs,
+                            speaking,
                             pending,
                             latest,
                             open,
@@ -403,6 +406,8 @@ struct Utterance {
     peak: u16,
     /// Listening stopped: when the utterance ends.
     ends: Option<Instant>,
+    /// While it lives the decoder keeps the model ([`Decoder::speaking`]).
+    _speaking: Arc<()>,
 }
 
 /// An open microphone.
@@ -453,6 +458,9 @@ struct Decoder {
     speech: Box<dyn Recognize>,
     /// How long the model stays loaded with nothing to do.
     idle: Duration,
+    /// Shared with every utterance: more than this one = somebody speaks, however long, and the
+    /// model stays loaded.
+    speaking: Arc<()>,
     /// The model did not load the last time (reported once).
     failed: bool,
     min_confidence: f32,
@@ -467,6 +475,10 @@ impl Decoder {
         loop {
             let job = match queue.recv_timeout(self.idle) {
                 Ok(job) => job,
+                // The worker holds one too.
+                Err(RecvTimeoutError::Timeout) if Arc::strong_count(&self.speaking) > 2 => {
+                    continue;
+                }
                 Err(RecvTimeoutError::Timeout) => {
                     self.speech.unload();
                     // Nothing to unload any more: sleep until there is something to do.
@@ -545,6 +557,8 @@ impl Decoder {
 
 struct Worker {
     jobs: Sender<Job>,
+    /// Given to every utterance ([`Decoder::speaking`]).
+    speaking: Arc<()>,
     /// How many utterances are not reported yet.
     pending: Arc<AtomicUsize>,
     /// `phrases`, for the decoder.
@@ -813,6 +827,7 @@ impl Worker {
             samples: 0,
             peak: 0,
             ends: None,
+            _speaking: self.speaking.clone(),
         });
         let _ = self.events.send(VoiceEvent::Listening {
             microphone,

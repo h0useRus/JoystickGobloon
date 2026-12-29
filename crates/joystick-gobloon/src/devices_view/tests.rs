@@ -174,3 +174,19 @@ fn what_is_in_a_folded_voice_group_is_not_listed_at_the_top_level() {
     );
     assert_eq!(order(&[gear, lamp]), [(gear, 0), (lamp, 0), (removed, 0)]);
 }
+
+#[test]
+fn a_command_to_show_has_its_groups_unfolded() {
+    let mut p = Profile::default();
+    let outer = p.add_voice_node(None, true);
+    let inner = p.add_voice_node(Some(outer), true);
+    let other = p.add_voice_node(None, true);
+    let command = p.add_voice_node(Some(inner), false);
+    let mut folded = [outer, inner, other].into_iter().collect();
+    reveal_voice(&p, &mut folded, command);
+    assert_eq!(folded, [other].into_iter().collect());
+    // A group itself stays folded.
+    folded.insert(inner);
+    reveal_voice(&p, &mut folded, inner);
+    assert!(folded.contains(&inner));
+}

@@ -91,7 +91,8 @@ pub(crate) trait Desktop {
     /// On screen: visible, not minimized, not in the tray.
     fn window_shown(window: Self::Window) -> bool;
     /// Gives memory the program holds but does not use back to the system (called a while
-    /// after the window went to the tray or behind another program); what is touched again comes back by itself.
+    /// after the window went to the tray or behind another program); what is touched again comes
+    /// back by itself.
     fn trim_memory();
     /// The user's double-click time (a tray click waits for it).
     fn double_click_time() -> Duration;
