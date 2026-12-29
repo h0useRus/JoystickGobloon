@@ -16,7 +16,7 @@ fn main() {
             .set("CompanyName", "Denis Ibragimov")
             .set(
                 "LegalCopyright",
-                "Copyright (c) 2026 Denis Ibragimov. MIT License.",
+                "Copyright (c) 2026 Denis Ibragimov. GNU GPL 3.",
             )
             .set("ProductVersion", &version);
         res.compile().expect("failed to embed Windows resources");

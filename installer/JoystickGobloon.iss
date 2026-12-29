@@ -125,9 +125,6 @@ Name: "vjoy"; Description: "{cm:InstallVJoy}"; GroupDescription: "{cm:Drivers}";
 
 [Files]
 Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
-; The speech libraries for voice commands (Vosk with its MinGW runtime, sherpa-onnx with ONNX
-; Runtime; release.yml fetches them).
-Source: "..\target\voice\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\lang\*.ftl"; DestDir: "{app}\lang"; Flags: ignoreversion
 ; Game export plugins (release.yml copies plugins\export there, without the dev folders).
 Source: "..\target\export\*"; DestDir: "{app}\export"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -143,6 +140,14 @@ Source: "..\target\installer\deps\{#VJoySetup}"; Flags: dontcopy
 ; its own folder: {app}\devices is then the user's own folder of pictures.
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\devices"; Check: not LocalDataDir
+; The speech libraries earlier versions installed: recognition is built into the program now.
+Type: files; Name: "{app}\libvosk.dll"
+Type: files; Name: "{app}\libstdc++-6.dll"
+Type: files; Name: "{app}\libgcc_s_seh-1.dll"
+Type: files; Name: "{app}\libwinpthread-1.dll"
+Type: files; Name: "{app}\sherpa-onnx-c-api.dll"
+Type: files; Name: "{app}\onnxruntime.dll"
+Type: files; Name: "{app}\onnxruntime_providers_shared.dll"
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"

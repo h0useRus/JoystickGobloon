@@ -1,5 +1,6 @@
 # Joystick Gobloon
 Rust replacement for HidHide UI + vJoy UI + Joystick Gremlin. Uses existing HidHide/vJoy drivers.
+License: GPL-3.0-or-later (tinyasr is GPL; versions before the switch were MIT).
 Plans (local only, gitignored): phases 0-10 in plans/ROADMAP.md (phases 0-8 done; R14+ profiles only, no R13); Linux port (phase 10, Linux only,
 no macOS): plans/LINUX_PLAN.md. Plans and roadmaps live in plans/ (finished ones in plans/completed/), never in git.
 "R14" = Gremlin profile format version 14, still current in Gremlin R15/R16; ref/JoystickGremlin is the develop
@@ -177,22 +178,21 @@ branch (16.x) - read it for behavior. Work on ONE crate per session.
   actions per control through the profile, gob-ui `DevicePicture` callouts, `JOYSTICK_GOBLOON_TAB=game-device`). Releases put
   plugins/export (without `dev/`) into `export/` next to the exe (installer, portable zip, AppImage)
 - crates/gob-voice   voice commands (plans/completed/VOICE_PLAN.md): audio.rs = cpal capture to 16 kHz mono with gain (0-400 %)
-  and level; two engines (`Engine`, Settings > Voice, default Vosk): vosk.rs = libvosk 0.3.45 in grammar mode
-  (hears only the phrases: much more reliable for short commands with an accent or a quiet headset), sherpa.rs =
-  sherpa-onnx 2.0.1 C API loaded at run time (libloading; the app runs without it; its
-  `#[repr(C)]` structs mirror that version's c-api.h, a test pins sizes/offsets: bump the library and the
-  structs together), offline recognizer: audio kept while the button is held, decoded once on release,
-  `ModelSpec::detect` reads the model kind from file names; matcher.rs = text -> phrase by character edit
-  distance, confidence lowered when two phrases are close; models.rs = per engine: one small Vosk model per
-  language (.zip from alphacephei.com) and a small and large sherpa-onnx model (.tar.bz2; de/es/fr share one; ko
-  small only; URL + SHA-256 + memory MB), downloaded into `<data dir>/voice`, both engines' models kept when
-  switching; service.rs = `VoiceService`
+  and level; recognizer.rs = tinyasr (GPL 3, pure Rust, built in; vendored in vendor/tinyasr, see its VENDORED.md for why and
+  how to update): audio kept while the button is held + 0.3 s (`POST_ROLL` in service.rs), decoded once with 0.5 s of silence
+  on each side, leaning towards the commands' phrases (`PHRASE_SCORE`, at most 64: with more, a first decode without phrases
+  picks the closest); Silero VAD embedded; matcher.rs = text -> phrase by character edit distance (numbers up to 20 as
+  words of the language: the models write digits or words as they like), confidence lowered when
+  two phrases are close; models.rs = one model per language (en + ru and de + fr share one; .tzf.gz from tinyasr's repository
+  at the vendored `COMMIT`, SHA-256 pinned), downloaded into `<data dir>/voice`; service.rs = `VoiceService` (a
+  second thread decodes, so audio and presses never wait for it)
   thread below normal priority (keeps the profile's microphones open by default: some are silent 1-2 s after
   opening). Profile side: gob-core voice.rs (`VOICE_GUID`, input type `voice`, `<voice-commands>`, action
   `voice-input`); engine `Output::voice_listen` + `Engine::voice_command`. Example `speech_bench` (load time,
-  memory, RTF and phrase accuracy of a model on WAVs; `--record` makes test WAVs; `--listen` push to talk, with
-  `--vosk-lib/--vosk-model` 1/2/3 = Vosk/sherpa-onnx/both on the same audio), `vosk_bench` (Vosk on the same WAVs).
-  Text to speech: Settings > Voice > Text to speech = the system's voice (default) or Piper (`tts_engine`)
+  memory, RTF and phrase accuracy of a model on WAVs; `--record` makes test WAVs; `--listen` push to talk).
+  Text to speech: Settings > Voice > Text to speech = the system's voice (default) or Piper (`tts_engine`): tts.rs = the
+  sherpa-onnx 1.13.8 C API (libloading), downloaded on request, its `#[repr(C)]` structs mirror that version's c-api.h (a
+  test pins sizes/offsets: bump the library and the structs together)
 - plans/completed/GREMLIN_ACTIONS.md  (local) all Gremlin actions, inputs, Joystick Gobloon status and per-action notes; update when adding one
 - User documentation lives only on the website (site/, published from `main` by website.yml
   on every release: start.html = getting started + new profile wizard, devices.html = device pictures (download, make your own, file format; its controller list
@@ -257,9 +257,8 @@ branch (16.x) - read it for behavior. Work on ONE crate per session.
 - Releases (.github/workflows/release.yml): push to `main` publishes `v<version>`, push to `dev` a
   pre-release `v<version>-alpha.<run>`; both ship the Inno Setup installer (installer/JoystickGobloon.iss), a
   portable zip and a Linux AppImage (job `appimage`, tools/linux/appimage.sh; it updates itself in place). The installer bundles the signed HidHide and vJoy 2.1.9.1 (jshafer817) installers
-  (downloaded by release.yml, SHA-256 pinned) and runs each when its driver is missing; installer and portable zip
-  carry sherpa-onnx 2.0.1 without TTS (sherpa-onnx-c-api.dll + onnxruntime.dll + onnxruntime_providers_shared.dll next to
-  the exe), the AppImage libsherpa-onnx-c-api.so + libonnxruntime.so in usr/bin (both pinned); uninstall runs `JoystickGobloon.exe
+  (downloaded by release.yml, SHA-256 pinned) and runs each when its driver is missing; no
+  speech libraries are shipped; uninstall runs `JoystickGobloon.exe
   --hidhide-unregister`. `JOYSTICK_GOBLOON_VERSION` (env at build time) is the version the app shows. CI (ci.yml) checks commit
   messages, runs fmt, cargo-machete (unused dependencies), clippy -D warnings and tests on pull requests and work branches,
   and clippy + tests on Linux (job `linux`).

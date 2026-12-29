@@ -1,12 +1,14 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
+# Not ours: no lints, no formatting (vendor/tinyasr/VENDORED.md).
+exclude = ["vendor/tinyasr"]
 
 [workspace.package]
 # Local builds only: releases take their version from the commits (.github/scripts/next-version.sh).
 version = "0.6.0"
 edition = "2024"
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 foldhash = "0.2"
@@ -40,7 +42,9 @@ toml = "1"
 rfd = "0.17"
 log = "0.4"
 libc = "0.2"
-# Voice: microphones on every OS, libvosk loaded at run time (the program runs without it).
+# Voice: speech recognition (vendored, see vendor/tinyasr/VENDORED.md), microphones on every OS,
+# the library of Piper voices loaded at run time (downloaded on request).
+tinyasr = { path = "vendor/tinyasr" }
 cpal = "0.18"
 libloading = "0.9"
 serde_json = "1"
@@ -49,7 +53,8 @@ serde_json = "1"
 # provider with that feature name.
 ureq = { version = "3", default-features = false, features = ["native-tls", "json"] }
 sha2 = "0.11.1"
-# Unpacking speech models; deflate through zlib-rs (pure Rust).
+# Unpacking speech models and voices; deflate through zlib-rs (pure Rust).
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 bzip2 = "0.6.1"
 tar = { version = "0.4.46", default-features = false }
 zip = { version = "9.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
@@ -64,9 +69,14 @@ strip = true
 # No panic = "abort": a panicking thread would take the app down and skip the vJoy release on drop.
 opt-level = "s"
 
+# Recognizing a phrase takes seconds in a debug build without this.
+[profile.dev.package.tinyasr]
+opt-level = 3
+
 [profile.release.package]
 gob-core.opt-level = 3
 gob-input.opt-level = 3
 gob-engine.opt-level = 3
 gob-vjoy.opt-level = 3
 gob-virtual.opt-level = 3
+tinyasr.opt-level = 3

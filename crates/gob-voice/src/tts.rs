@@ -1,13 +1,12 @@
 //! Natural voices: Piper voices spoken through sherpa-onnx's text to speech. Piper turns text
 //! into sounds with espeak-ng (GNU GPL 3), which sherpa-onnx carries up to [`VERSION`] (2.0
 //! dropped it): that build is not shipped with the program but downloaded on request, like the
-//! voices, into the program's data folder, and loaded next to the speech recognition build
-//! (both use the same ONNX Runtime, 1.28.2). Both are checked against the SHA-256 pinned here.
+//! voices, into the program's data folder. Both are checked against the SHA-256 pinned here.
 //!
 //! Only the Piper (VITS) part of the config is spelled out; the other models' configs are kept
 //! zeroed, as large as in `c-api.h` of [`VERSION`] (a test pins the sizes).
 
-use std::ffi::{CString, c_char, c_float};
+use std::ffi::{CStr, CString, c_char, c_float};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -15,7 +14,6 @@ use libloading::Library;
 
 use crate::Error;
 use crate::download::{self, Archive};
-use crate::sherpa::{symbol, text};
 
 /// The sherpa-onnx version of the voice library, whose C structs this file mirrors.
 pub const VERSION: &str = "1.13.8";
@@ -191,6 +189,25 @@ impl Drop for Voice {
         // SAFETY: made by SherpaOnnxCreateOfflineTts.
         unsafe { (self.api.destroy)(self.ptr) };
     }
+}
+
+/// # Safety
+/// `T` must be the function pointer type of `name`.
+unsafe fn symbol<T: Copy>(lib: &Library, name: &[u8]) -> Result<T, Error> {
+    // SAFETY: the caller names the right type.
+    unsafe { lib.get::<T>(name) }
+        .map(|s| *s)
+        .map_err(|e| Error::Library(e.to_string()))
+}
+
+/// # Safety
+/// `p` is null or a zero-terminated string.
+unsafe fn text(p: *const c_char) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    // SAFETY: as the caller says.
+    unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
 }
 
 /// The files of an unpacked Piper voice.
@@ -417,6 +434,75 @@ mod tests {
         let library = library();
         assert_eq!(library.sha256.len(), 64);
         assert!(library.url.contains(VERSION));
+    }
+
+    /// A .tar.bz2 of a voice, laid out as in sherpa-onnx's releases; `escape` adds an entry whose
+    /// name leaves the folder (`Builder` refuses to write one).
+    fn archive_of_a_voice(escape: bool) -> Vec<u8> {
+        use std::io::Write;
+        let mut tar = tar::Builder::new(Vec::new());
+        for path in [
+            "voice/x.onnx",
+            "voice/tokens.txt",
+            "voice/espeak-ng-data/phontab",
+            "voice/test_wavs/0.wav",
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(1);
+            header.set_mode(0o644);
+            header.set_cksum();
+            tar.append_data(&mut header, path, &b"x"[..]).unwrap();
+        }
+        if escape {
+            let mut header = tar::Header::new_old();
+            let name = b"../escaped.txt";
+            header.as_old_mut().name[..name.len()].copy_from_slice(name);
+            header.set_size(7);
+            header.set_cksum();
+            tar.append(&header, &b"outside"[..]).unwrap();
+        }
+        let mut bz = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+        bz.write_all(&tar.into_inner().unwrap()).unwrap();
+        bz.finish().unwrap()
+    }
+
+    #[test]
+    fn a_voice_unpacks_without_samples_and_never_outside_its_folder() {
+        use sha2::Digest;
+        let dir = std::env::temp_dir().join(format!("gob-voice-tar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let install = |bytes: &[u8]| {
+            let hash = download::hex(&sha2::Sha256::digest(bytes));
+            let archive = Archive {
+                name: "voice",
+                url: "test.tar.bz2".into(),
+                bytes: bytes.len() as u64,
+                sha256: Box::leak(hash.into_boxed_str()),
+            };
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let total = bytes.len() as u64;
+            download::install_from(
+                bytes,
+                total,
+                &dir,
+                &archive,
+                is_voice,
+                &mut |_, _| {},
+                &cancel,
+            )
+        };
+        let path = install(&archive_of_a_voice(false)).unwrap();
+        assert_eq!(path, dir.join("voice"));
+        assert!(!path.join("test_wavs").exists(), "samples left out");
+        std::fs::remove_dir_all(&path).unwrap();
+        let result = install(&archive_of_a_voice(true));
+        assert!(
+            matches!(&result, Err(Error::Download(e)) if e.contains("unsafe")),
+            "{result:?}"
+        );
+        assert!(!dir.parent().unwrap().join("escaped.txt").exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "nothing left");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

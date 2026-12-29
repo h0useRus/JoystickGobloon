@@ -1,4 +1,4 @@
-//! Downloads of speech models, voices and the voice library: a .tar.bz2 or .zip from a URL, checked
+//! Downloads of speech models, voices and the voice library: a .tar.bz2 or .tzf.gz from a URL, checked
 //! against the SHA-256 pinned by the caller before it is unpacked, kept only when the caller's
 //! check finds what it needs in it, so a broken or half-done download is never used.
 
@@ -12,10 +12,10 @@ use sha2::{Digest, Sha256};
 
 use crate::Error;
 
-/// A .tar.bz2 or .zip (by the URL's ending) to download.
+/// A .tar.bz2, or a speech model as a single .tzf.gz (by the URL's ending), to download.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Archive {
-    /// The archive's name without `.tar.bz2` or `.zip`, and the folder it is unpacked to.
+    /// The folder it is unpacked to; a .tar.bz2 may hold its files in a folder of this name.
     pub name: &'static str,
     /// Where it is downloaded from (the whole URL).
     pub url: String,
@@ -188,8 +188,8 @@ pub(crate) fn install_from(
         }
         file.rewind().map_err(io_error)?;
         let _ = fs::remove_dir_all(&unpacked);
-        if archive.url.ends_with(".zip") {
-            unpack_zip(file, &unpacked, cancel)?;
+        if archive.url.ends_with(".tzf.gz") {
+            unpack_model(file, &unpacked)?;
         } else {
             unpack(file, &unpacked, cancel)?;
         }
@@ -255,33 +255,13 @@ fn unpack(file: impl Read + Seek, to: &Path, cancel: &AtomicBool) -> Result<(), 
     Ok(())
 }
 
-/// Unpacks a .zip into `to`, refusing entries that would land outside it.
-fn unpack_zip(file: impl Read + Seek, to: &Path, cancel: &AtomicBool) -> Result<(), Error> {
-    let bad = |e: zip::result::ZipError| Error::Download(format!("zip: {e}"));
-    let io_error = |e: io::Error| Error::Download(e.to_string());
-    let mut archive = zip::ZipArchive::new(file).map_err(bad)?;
-    for i in 0..archive.len() {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(Error::Cancelled);
-        }
-        let mut entry = archive.by_index(i).map_err(bad)?;
-        let Some(name) = entry.enclosed_name() else {
-            return Err(Error::Download(format!(
-                "zip: unsafe path {}",
-                String::from_utf8_lossy(entry.name_raw())
-            )));
-        };
-        let path = to.join(name);
-        if entry.is_dir() {
-            fs::create_dir_all(&path).map_err(io_error)?;
-            continue;
-        }
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(io_error)?;
-        }
-        let mut out = fs::File::create(&path).map_err(io_error)?;
-        io::copy(&mut entry, &mut out).map_err(io_error)?;
-    }
+/// Unpacks a speech model, one compressed file, into `to`.
+fn unpack_model(file: impl Read, to: &Path) -> Result<(), Error> {
+    let bad = |e: io::Error| Error::Download(format!("model: {e}"));
+    fs::create_dir_all(to).map_err(bad)?;
+    let mut model = flate2::read::GzDecoder::new(io::BufReader::new(file));
+    let mut out = fs::File::create(to.join(crate::recognizer::MODEL_FILE)).map_err(bad)?;
+    io::copy(&mut model, &mut out).map_err(bad)?;
     Ok(())
 }
 
