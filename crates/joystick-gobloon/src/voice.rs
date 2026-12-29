@@ -1,7 +1,5 @@
-//! Voice commands in the program: where the speech libraries (libvosk, sherpa-onnx) and models
-//! live (the libraries next to the exe or in `<data folder>/voice`, models of both engines
-//! downloaded into `<data folder>/voice` by gob-voice's `models` and kept there), and the Voice
-//! tab of the settings.
+//! Voice commands in the program: where the speech models live (`<data folder>/voice`, downloaded
+//! there by gob-voice's `models`), and the Voice tab of the settings.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,25 +10,15 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, RichText};
 use gob_engine::VoiceConfig;
 use gob_i18n::I18n;
-use gob_voice::models::Size;
 use gob_voice::tts::VoiceInfo;
-use gob_voice::{Engine, ModelInfo};
 
 use crate::settings::Settings;
 use crate::settings_view::section_title;
 use crate::style::{self, icon};
 
-/// The folder of the speech models (and of sherpa-onnx when it is not next to the exe).
+/// The folder of the speech models and the natural voices.
 pub fn dir() -> Option<PathBuf> {
     crate::settings::data_dir().map(|d| d.join("voice"))
-}
-
-/// Folders the speech libraries are looked for in.
-fn library_dirs() -> Vec<PathBuf> {
-    let exe_dir = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(PathBuf::from));
-    exe_dir.into_iter().chain(dir()).collect()
 }
 
 /// The language voice commands are spoken in: the chosen one, else the program's.
@@ -42,16 +30,6 @@ fn language(settings: &Settings) -> &str {
     }
 }
 
-/// The speech recognizer chosen in the settings.
-fn engine(settings: &Settings) -> Engine {
-    Engine::parse(&settings.voice_engine)
-}
-
-/// The speech model size chosen in the settings.
-fn size(settings: &Settings) -> Size {
-    Size::parse(&settings.voice_model_size)
-}
-
 /// How voice commands run with these settings; `None` while they are off or the model of their
 /// language is not installed (voice-input actions then do nothing).
 pub fn config(settings: &Settings) -> Option<VoiceConfig> {
@@ -61,13 +39,9 @@ pub fn config(settings: &Settings) -> Option<VoiceConfig> {
         return None;
     }
     let dir = dir()?;
-    let engine = engine(settings);
     let language = language(settings);
-    let Some(model) = gob_voice::models::pick(engine, language, size(settings)) else {
-        log::info!(
-            "voice commands: no {} speech model for {language}",
-            engine.name()
-        );
+    let Some(model) = gob_voice::models::for_language(language) else {
+        log::info!("voice commands: no speech model for {language}");
         return None;
     };
     let Some(path) = gob_voice::models::installed(&dir, model) else {
@@ -79,8 +53,6 @@ pub fn config(settings: &Settings) -> Option<VoiceConfig> {
         return None;
     };
     Some(VoiceConfig {
-        engine,
-        library_dirs: library_dirs(),
         model: path,
         language: language
             .split(['-', '_'])
@@ -131,27 +103,6 @@ pub fn microphones(ctx: &egui::Context, fresh: bool) -> Option<Arc<Vec<gob_voice
         }
     }
     list.microphones.clone()
-}
-
-/// Whether the speech library of `engine` loads, checked once per run.
-fn library_available(engine: Engine) -> bool {
-    static VOSK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    static SHERPA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let check = |loaded: Result<(), gob_voice::Error>| match loaded {
-        Ok(()) => true,
-        Err(e) => {
-            log::warn!("voice commands: {e}");
-            false
-        }
-    };
-    match engine {
-        Engine::Vosk => {
-            *VOSK.get_or_init(|| check(gob_voice::Vosk::load(&library_dirs()).map(|_| ())))
-        }
-        Engine::Sherpa => {
-            *SHERPA.get_or_init(|| check(gob_voice::Sherpa::load(&library_dirs()).map(|_| ())))
-        }
-    }
 }
 
 /// Whether text to speech uses Piper voices (else the system's voice).
@@ -323,35 +274,6 @@ impl VoicePanel {
                 .find(|(c, _)| c == code)
                 .map_or_else(|| code.to_string(), |(_, name)| name.clone())
         };
-        let engine_tip = |e: Engine| match e {
-            Engine::Vosk => i18n.tr("settings-voice-engine-vosk"),
-            Engine::Sherpa => i18n.tr("settings-voice-engine-sherpa"),
-        };
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(icon::EAR).size(style::ICON_SIZE))
-                .on_hover_text(i18n.tr("settings-voice-engine"));
-            let current = engine(settings);
-            egui::ComboBox::from_id_salt("voice-engine")
-                .selected_text(current.name())
-                .show_ui(ui, |ui| {
-                    for e in Engine::ALL {
-                        // Models of the other engine stay installed: switching back needs no
-                        // download.
-                        if ui
-                            .selectable_label(e == current, e.name())
-                            .on_hover_text(engine_tip(e))
-                            .clicked()
-                            && e != current
-                        {
-                            settings.voice_engine = e.key().to_string();
-                            changed = true;
-                        }
-                    }
-                })
-                .response
-                .on_hover_text(engine_tip(current));
-        });
-        let engine = engine(settings);
         ui.horizontal(|ui| {
             ui.label(RichText::new(icon::GLOBE).size(style::ICON_SIZE))
                 .on_hover_text(i18n.tr("settings-voice-language"));
@@ -375,47 +297,15 @@ impl VoicePanel {
                         }
                     };
                     pick(ui, "", same);
-                    for code in gob_voice::models::languages(engine) {
+                    for code in gob_voice::models::languages() {
                         pick(ui, code, language_name(code));
                     }
                 });
         });
         let language = language(settings).to_string();
-        let models = gob_voice::models::for_language(engine, &language);
-        if !models.is_empty() {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(icon::GAUGE).size(style::ICON_SIZE))
-                    .on_hover_text(i18n.tr("settings-voice-size"));
-                let text = |m: &ModelInfo| {
-                    let key = match m.size {
-                        Size::Small => "settings-voice-size-small",
-                        Size::Large => "settings-voice-size-large",
-                    };
-                    i18n.trf(key, &[("memory", m.memory_mb.into())])
-                };
-                let chosen = gob_voice::models::pick(engine, &language, size(settings));
-                let current = chosen.map(text).unwrap_or_default();
-                if models.len() == 1 {
-                    ui.label(current)
-                        .on_hover_text(i18n.tr("settings-voice-size-only"));
-                    return;
-                }
-                egui::ComboBox::from_id_salt("voice-size")
-                    .selected_text(current)
-                    .show_ui(ui, |ui| {
-                        for m in &models {
-                            let selected = chosen.is_some_and(|c| c.size == m.size);
-                            if ui.selectable_label(selected, text(m)).clicked() && !selected {
-                                settings.voice_model_size = m.size.key().to_string();
-                                changed = true;
-                            }
-                        }
-                    });
-            });
-        }
 
         let Some(dir) = dir() else { return changed };
-        let Some(model) = gob_voice::models::pick(engine, &language, size(settings)) else {
+        let Some(model) = gob_voice::models::for_language(&language) else {
             let text = i18n.trf(
                 "settings-voice-no-model",
                 &[("language", language_name(&language).into())],
@@ -466,14 +356,6 @@ impl VoicePanel {
                     "settings-voice-download-failed",
                     &[("error", e.clone().into())]
                 )
-            );
-            ui.label(RichText::new(text).color(ui.visuals().warn_fg_color));
-        }
-        if !library_available(engine) {
-            let text = format!(
-                "{}  {}",
-                icon::WARNING,
-                i18n.tr("settings-voice-no-library")
             );
             ui.label(RichText::new(text).color(ui.visuals().warn_fg_color));
         }

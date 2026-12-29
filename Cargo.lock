@@ -2217,16 +2217,15 @@ version = "0.6.0"
 dependencies = [
  "bzip2",
  "cpal",
+ "flate2",
  "libc",
  "libloading 0.9.1",
  "log",
- "serde",
- "serde_json",
  "sha2",
  "tar",
+ "tinyasr",
  "ureq",
  "windows",
- "zip",
 ]
 
 [[package]]
@@ -4922,6 +4921,10 @@ dependencies = [
  "bytemuck",
  "strict-num",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

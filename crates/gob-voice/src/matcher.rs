@@ -43,6 +43,21 @@ pub fn best(text: &str, phrases: &[(u32, String)]) -> Option<(usize, f32)> {
     Some((index, top * clarity(top - runner_up)))
 }
 
+/// The `count` phrases most like `text`, closest first.
+pub(crate) fn closest(text: &str, phrases: &[String], count: usize) -> Vec<String> {
+    let heard = normalize(text);
+    let mut scores: Vec<(f32, &String)> = phrases
+        .iter()
+        .map(|p| (similarity(&heard, &normalize(p)), p))
+        .collect();
+    scores.sort_by(|a, b| b.0.total_cmp(&a.0));
+    scores
+        .into_iter()
+        .take(count)
+        .map(|(_, p)| p.clone())
+        .collect()
+}
+
 /// How well `heard` matches `phrase`: their similarity, stricter for a short phrase. One wrong
 /// letter of a four-letter word ("five" for "fire") is too far to be sure, while a long phrase
 /// keeps its plain similarity (so a different word ending still passes).
@@ -191,6 +206,12 @@ mod tests {
         let (_, c) = best("five", &p).unwrap();
         assert!(c < 0.5, "{c}");
         assert!(best("fire", &p).unwrap().1 > 0.95);
+    }
+
+    #[test]
+    fn closest_phrases_come_first() {
+        let p = ["eject", "gear down", "gear up"].map(String::from);
+        assert_eq!(closest("Gear dawn.", &p, 2), ["gear down", "gear up"]);
     }
 
     #[test]

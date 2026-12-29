@@ -114,10 +114,10 @@ fn a_failed_portable_update_puts_every_file_back() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(new.join("lang")).unwrap();
     std::fs::create_dir_all(old.join("lang")).unwrap();
-    for name in ["sherpa-onnx-c-api.dll", "LICENSE", "NEW.txt", "lang/de.ftl"] {
+    for name in ["extra.dll", "LICENSE", "NEW.txt", "lang/de.ftl"] {
         std::fs::write(new.join(name), "new").unwrap();
     }
-    for name in ["sherpa-onnx-c-api.dll", "LICENSE", "lang/de.ftl"] {
+    for name in ["extra.dll", "LICENSE", "lang/de.ftl"] {
         std::fs::write(old.join(name), "old").unwrap();
     }
     // The language files copy after the others; one fails, as when it cannot be written.
@@ -138,10 +138,10 @@ fn a_failed_portable_update_puts_every_file_back() {
     left.sort_unstable();
     assert_eq!(
         left,
-        ["LICENSE", "de.ftl", "sherpa-onnx-c-api.dll"],
+        ["LICENSE", "de.ftl", "extra.dll"],
         "nothing new, nothing aside"
     );
-    for name in ["sherpa-onnx-c-api.dll", "LICENSE", "lang/de.ftl"] {
+    for name in ["extra.dll", "LICENSE", "lang/de.ftl"] {
         assert_eq!(
             std::fs::read_to_string(old.join(name)).unwrap(),
             "old",
@@ -161,7 +161,7 @@ fn a_portable_update_copies_every_file() {
     let exe = crate::platform::exe_name();
     for (name, text) in [
         (exe, "new exe"),
-        ("sherpa-onnx-c-api.dll", "speech"),
+        ("extra.dll", "speech"),
         ("LICENSE", "license"),
         ("lang/de.ftl", "de"),
     ] {
@@ -171,7 +171,7 @@ fn a_portable_update_copies_every_file() {
     copy_portable(&new, &old).unwrap();
     for (name, text) in [
         (exe, "new exe"),
-        ("sherpa-onnx-c-api.dll", "speech"),
+        ("extra.dll", "speech"),
         ("LICENSE", "license"),
         ("lang/de.ftl", "de"),
     ] {
@@ -195,7 +195,7 @@ fn a_portable_update_follows_the_manifest() {
     std::fs::write(
         new.join(MANIFEST),
         format!(
-            "files = [\"{exe}\", \"sherpa-onnx-c-api.dll\", \"lang/de.ftl\", \"voice/model.txt\"]
+            "files = [\"{exe}\", \"extra.dll\", \"lang/de.ftl\", \"voice/model.txt\"]
 "
         ),
     )
@@ -203,7 +203,7 @@ fn a_portable_update_follows_the_manifest() {
     std::fs::create_dir_all(new.join("voice")).unwrap();
     for name in [
         exe,
-        "sherpa-onnx-c-api.dll",
+        "extra.dll",
         "lang/de.ftl",
         "voice/model.txt",
         "stray.txt",
@@ -222,12 +222,7 @@ fn a_portable_update_follows_the_manifest() {
         std::fs::write(old.join(name), "old").unwrap();
     }
     copy_portable(&new, &old).unwrap();
-    for name in [
-        exe,
-        "sherpa-onnx-c-api.dll",
-        "lang/de.ftl",
-        "voice/model.txt",
-    ] {
+    for name in [exe, "extra.dll", "lang/de.ftl", "voice/model.txt"] {
         assert_eq!(
             std::fs::read_to_string(old.join(name)).unwrap(),
             "new",

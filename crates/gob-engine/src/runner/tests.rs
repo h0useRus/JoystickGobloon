@@ -272,8 +272,6 @@ fn panels_off_send_nothing_and_voice_off_forgets_its_setup() {
     out.send_osc("127.0.0.1", 9, &message);
     assert!(out.osc.is_none(), "panels off: no sender made");
     let voice = gob_voice::VoiceConfig {
-        engine: gob_voice::Engine::Vosk,
-        library_dirs: Vec::new(),
         model: "model".into(),
         language: "en".into(),
         gain: 1.0,

@@ -1,19 +1,16 @@
-//! Measures a sherpa-onnx speech model the way voice commands use it: load time, memory, decode
-//! time per utterance (real-time factor) and how often the phrase matcher picks the right phrase.
+//! Measures a speech model the way voice commands use it: load time, memory, decode time per
+//! utterance (real-time factor) and how often the phrase matcher picks the right phrase.
 //!
-//! speech_bench --lib <dir> --model <dir> [--lang <code>] [--threads <n>] --phrases <dir> [--gain <percent>]
+//! speech_bench --model <dir> [--lang <code>] --phrases <dir> [--gain <percent>]
 //!     <dir> holds phrases.txt and other.txt (one per line) and 16 kHz mono 16-bit WAV files named
 //!     phrases-NN-*.wav / other-NN-*.wav (NN = line, from 00): each phrase file should match its
 //!     line, each other file (speech that is no command) should match nothing.
-//! speech_bench --lib <dir> --model <dir> [--lang <code>] [--threads <n>] --wavs <dir>
-//!     prints what it hears in every WAV file of <dir> (e.g. the model's test_wavs).
-//! speech_bench --lib <dir> --model <dir> [--lang <code>] [--threads <n>] --listen <phrases.txt> [--gain <percent>]
-//!     [--vosk-lib <dir> --vosk-model <dir>] [--save <dir>]
+//! speech_bench --model <dir> [--lang <code>] --wavs <dir>
+//!     prints what it hears in every WAV file of <dir>.
+//! speech_bench --model <dir> [--lang <code>] --listen <phrases.txt> [--gain <percent>] [--save <dir>]
 //!     push to talk on the default microphone, kept open like the app does: Enter starts a
 //!     phrase, Enter again ends it; prints what was heard and the phrase it matches. q quits.
-//!     With a Vosk model (grammar mode, how 0.15 worked) "1" + Enter starts a phrase for Vosk,
-//!     "2" + Enter for the sherpa-onnx model (as plain Enter), "3" + Enter for both on the same
-//!     audio. --save keeps every phrase as NNN.wav (as recorded, before the gain) in <dir>.
+//!     --save keeps every phrase as NNN.wav (as recorded, before the gain) in <dir>.
 //! speech_bench --record <dir> [--rounds <n>]
 //!     records test files for --phrases on the default microphone (no model needed): shows each
 //!     line of <dir>/phrases.txt and <dir>/other.txt in turn, n rounds (3), and saves what was
@@ -21,44 +18,37 @@
 //!     Enter like the app. Enter starts, Enter ends, s + Enter skips, q + Enter quits.
 //!
 //! Prints one summary line at the end: load s | memory MB after load / peak | mean RTF | right
-//! phrases | rejected other speech. Memory is the whole process (working set).
+//! phrases | rejected other speech. Memory is the whole process (working set). --lang is en by
+//! default.
 
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Instant;
 
-use gob_voice::sherpa::{ModelSpec, Sherpa};
+use gob_voice::recognizer::Model;
 use gob_voice::{Capture, SAMPLE_RATE, matcher};
-
-mod common {
-    pub mod vosk;
-}
 
 /// Below this confidence a phrase counts as not recognized (the app's default).
 const MIN_CONFIDENCE: f32 = 0.5;
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let (mut lib, mut model, mut phrases, mut wavs, mut listen) = (None, None, None, None, None);
-    let (mut lang, mut threads, mut gain) = (String::new(), 1, 1.0);
+    let (mut model, mut phrases, mut wavs, mut listen) = (None, None, None, None);
+    let (mut lang, mut gain) = ("en".to_string(), 1.0);
     let (mut record, mut rounds) = (None, 3);
-    let (mut vosk_lib, mut vosk_model, mut save) = (None::<PathBuf>, None::<PathBuf>, None);
+    let mut save = None;
     while let Some(a) = args.next() {
         let mut value = || {
             args.next()
                 .unwrap_or_else(|| fail(format!("{a} needs a value")))
         };
         match a.as_str() {
-            "--lib" => lib = Some(PathBuf::from(value())),
             "--model" => model = Some(PathBuf::from(value())),
             "--lang" => lang = value(),
-            "--threads" => threads = value().parse().unwrap_or_else(|e| fail(e)),
             "--phrases" => phrases = Some(PathBuf::from(value())),
             "--wavs" => wavs = Some(PathBuf::from(value())),
             "--listen" => listen = Some(PathBuf::from(value())),
-            "--vosk-lib" => vosk_lib = Some(PathBuf::from(value())),
-            "--vosk-model" => vosk_model = Some(PathBuf::from(value())),
             "--save" => save = Some(PathBuf::from(value())),
             "--record" => record = Some(PathBuf::from(value())),
             "--rounds" => rounds = value().parse().unwrap_or_else(|e| fail(e)),
@@ -70,45 +60,36 @@ fn main() {
         record_phrases(&dir, rounds);
         return;
     }
-    let (Some(lib), Some(model)) = (lib, model) else {
-        fail("--lib and --model are needed");
+    let Some(model) = model else {
+        fail("--model is needed");
     };
     let base = memory();
-    let sherpa = Sherpa::load(&[lib]).unwrap_or_else(|e| fail(e));
-    let spec = ModelSpec::detect(&model, &lang, threads).unwrap_or_else(|e| fail(e));
     let started = Instant::now();
-    let loaded = sherpa.model(&spec).unwrap_or_else(|e| fail(e));
+    let loaded = Model::load(&model, &lang).unwrap_or_else(|e| fail(e));
     let load = started.elapsed().as_secs_f32();
     let after_load = memory();
-    println!(
-        "sherpa-onnx {}, {:?}, loaded in {load:.2} s",
-        sherpa.version(),
-        spec.kind
-    );
+    println!("loaded in {load:.2} s");
 
     if let Some(list) = listen {
         let list = lines(&list);
-        let vosk = match (vosk_lib, vosk_model) {
-            (Some(l), Some(m)) => {
-                Some(common::vosk::Vosk::load(&l, &m, &list).unwrap_or_else(|e| fail(e)))
-            }
-            (None, None) => None,
-            _ => fail("--vosk-lib and --vosk-model go together"),
-        };
         if let Some(dir) = &save {
             std::fs::create_dir_all(dir).unwrap_or_else(|e| fail(e));
         }
-        talk(&loaded, vosk.as_ref(), &list, gain, save.as_deref());
+        talk(&loaded, &list, gain, save.as_deref());
         return;
     }
 
     let mut rtf = Vec::new();
+    let list = phrases
+        .as_ref()
+        .map(|dir: &PathBuf| lines(&dir.join("phrases.txt")))
+        .unwrap_or_default();
     let mut hear = |file: &Path| -> Option<String> {
         let samples: Vec<i16> = read_wav(file)?
             .iter()
             .map(|&s| (f32::from(s) * gain).clamp(-32768.0, 32767.0) as i16)
             .collect();
-        let mut r = loaded.recognizer();
+        let mut r = loaded.recognizer(list.clone());
         r.feed(&samples);
         let t = Instant::now();
         let text = r.finish();
@@ -119,7 +100,6 @@ fn main() {
 
     let (mut right, mut total, mut rejected, mut others) = (0, 0, 0, 0);
     if let Some(dir) = &phrases {
-        let list = lines(&dir.join("phrases.txt"));
         let other = lines(&dir.join("other.txt"));
         for file in wav_files(dir) {
             let name = file.file_name().unwrap().to_string_lossy().to_string();
@@ -159,7 +139,7 @@ fn main() {
     let peak = memory();
     let mean = rtf.iter().sum::<f32>() / rtf.len().max(1) as f32;
     println!(
-        "SUMMARY {} | load {load:.2} s | memory {:.0} MB after load (+{:.0} for the model) / peak {:.0} MB | RTF {mean:.3} ({} files, {threads} thread(s)) | phrases {right}/{total} | other speech rejected {rejected}/{others}",
+        "SUMMARY {} | load {load:.2} s | memory {:.0} MB after load (+{:.0} for the model) / peak {:.0} MB | RTF {mean:.3} ({} files) | phrases {right}/{total} | other speech rejected {rejected}/{others}",
         model.file_name().unwrap().to_string_lossy(),
         after_load.0,
         after_load.0 - base.0,
@@ -168,15 +148,8 @@ fn main() {
     );
 }
 
-/// Push to talk with Enter on the default microphone, which stays open between phrases; with
-/// `vosk`, "1" picks Vosk, "2" the sherpa-onnx model, "3" both.
-fn talk(
-    model: &gob_voice::sherpa::Model,
-    vosk: Option<&common::vosk::Vosk>,
-    list: &[String],
-    gain: f32,
-    save: Option<&Path>,
-) {
+/// Push to talk with Enter on the default microphone, which stays open between phrases.
+fn talk(model: &Model, list: &[String], gain: f32, save: Option<&Path>) {
     // Raw audio: the gain is applied here, so a saved file is as recorded.
     let (tx, rx) = mpsc::channel::<Vec<i16>>();
     let capture = Capture::open(None, 1.0, move |s| {
@@ -189,32 +162,20 @@ fn talk(
         gain * 100.0,
         list.join(" | ")
     );
-    let prompt = if vosk.is_some() {
-        "1 + Enter = Vosk, 2 + Enter (or Enter) = sherpa-onnx, 3 + Enter = both; Enter ends the phrase; q quits"
-    } else {
-        "Enter starts a phrase, Enter again ends it; q quits"
-    };
+    let prompt = "Enter starts a phrase, Enter again ends it; q quits";
     println!("{prompt}");
     const PRE_ROLL: usize = SAMPLE_RATE as usize * 3 / 10;
     let mut input = std::io::stdin().lock().lines();
     let mut take = 0;
     loop {
         let Some(Ok(line)) = input.next() else { return };
-        let (use_vosk, use_sherpa) = match (line.trim(), vosk.is_some()) {
-            ("q", _) => return,
-            ("1", true) => (true, false),
-            ("3", true) => (true, true),
-            _ => (false, true),
-        };
+        if line.trim() == "q" {
+            return;
+        }
         // What came in before the press: its last 0.3 s, like the app.
         let before: Vec<i16> = rx.try_iter().flatten().collect();
         let mut raw = before[before.len().saturating_sub(PRE_ROLL)..].to_vec();
-        let engines = match (use_vosk, use_sherpa) {
-            (true, true) => "Vosk + sherpa-onnx",
-            (true, false) => "Vosk",
-            _ => "sherpa-onnx",
-        };
-        println!("listening for {engines}... (Enter ends the phrase)");
+        println!("listening... (Enter ends the phrase)");
         let Some(Ok(_)) = input.next() else { return };
         raw.extend(rx.try_iter().flatten());
         take += 1;
@@ -231,32 +192,19 @@ fn talk(
             samples.len() as f32 / SAMPLE_RATE as f32,
             f32::from(peak) / f32::from(i16::MAX)
         );
-        if use_vosk && let Some(v) = vosk {
-            let t = Instant::now();
-            let (text, confidence) = v.hear(&samples);
-            let shown = v
-                .phrase(&text, confidence, MIN_CONFIDENCE)
-                .map_or_else(|| "nothing".to_string(), |i| list[i].clone());
-            println!(
-                "  Vosk        ({:>3} ms): heard {text:?} ({confidence:.2}) -> {shown}",
-                t.elapsed().as_millis()
-            );
-        }
-        if use_sherpa {
-            let mut r = model.recognizer();
-            r.feed(&samples);
-            let t = Instant::now();
-            let text = r.finish();
-            let shown = match matcher::best(&text, &commands(list)) {
-                Some((i, c)) if c >= MIN_CONFIDENCE => format!("{} ({c:.2})", list[i]),
-                Some((i, c)) => format!("nothing (closest {} at {c:.2})", list[i]),
-                None => "nothing".to_string(),
-            };
-            println!(
-                "  sherpa-onnx ({:>3} ms): heard {text:?} -> {shown}",
-                t.elapsed().as_millis()
-            );
-        }
+        let mut r = model.recognizer(list.to_vec());
+        r.feed(&samples);
+        let t = Instant::now();
+        let text = r.finish();
+        let shown = match matcher::best(&text, &commands(list)) {
+            Some((i, c)) if c >= MIN_CONFIDENCE => format!("{} ({c:.2})", list[i]),
+            Some((i, c)) => format!("nothing (closest {} at {c:.2})", list[i]),
+            None => "nothing".to_string(),
+        };
+        println!(
+            "  {:>3} ms: heard {text:?} -> {shown}",
+            t.elapsed().as_millis()
+        );
         println!("{prompt}");
     }
 }

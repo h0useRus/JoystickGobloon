@@ -7,14 +7,13 @@ license.workspace = true
 [dependencies]
 bzip2.workspace = true
 cpal.workspace = true
+flate2.workspace = true
 libloading.workspace = true
 log.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 sha2.workspace = true
 tar.workspace = true
+tinyasr.workspace = true
 ureq.workspace = true
-zip.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

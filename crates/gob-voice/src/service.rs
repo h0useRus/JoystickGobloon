@@ -1,8 +1,7 @@
 //! [`VoiceService`]: voice commands on a thread of their own (below normal priority). It loads the
-//! speech model (sherpa-onnx), opens a
-//! microphone while it is told to listen (or keeps the profile's microphones open, see
-//! [`VoiceConfig::keep_open`]), feeds the recognizer and reports each utterance when listening
-//! stops. Nothing on the caller's thread waits for audio or the model. A kept-open microphone
+//! speech model, opens a microphone while it is told to listen (or keeps the profile's microphones
+//! open, see [`VoiceConfig::keep_open`]), feeds the recognizer and reports each utterance shortly
+//! after listening stops ([`POST_ROLL`]). Nothing on the caller's thread waits for audio or the model. A kept-open microphone
 //! that stops working (a headset reconnecting) is opened again as soon as it is back.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -14,8 +13,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::matcher::{self, Heard};
-use crate::sherpa::{ModelSpec, Sherpa};
-use crate::{Capture, Engine, Error};
+use crate::recognizer::{Model, Recognizer};
+use crate::{Capture, Error};
 
 /// How often the thread looks for commands while audio comes in.
 const POLL: Duration = Duration::from_millis(10);
@@ -44,16 +43,16 @@ const MAX_SAMPLES: usize = 30 * 16_000;
 /// just before the press is heard whole.
 const PRE_ROLL: usize = 4_800;
 
+/// How long an utterance goes on after listening stops: the button is often let go before the
+/// last word is over.
+const POST_ROLL: Duration = Duration::from_millis(300);
+
 /// What the service needs to run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VoiceConfig {
-    /// The speech recognizer: Vosk or sherpa-onnx.
-    pub engine: Engine,
-    /// Folders to look for the engine's library in, before the system's library path.
-    pub library_dirs: Vec<PathBuf>,
-    /// The speech model's folder (a model of `engine`).
+    /// The speech model's folder.
     pub model: PathBuf,
-    /// The language spoken (`en`, `de`...), for models that take one.
+    /// The language spoken (`en`, `de`...), one of the model's.
     pub language: String,
     /// Microphone gain (see [`Capture::set_gain`]).
     pub gain: f32,
@@ -70,7 +69,7 @@ pub struct VoiceConfig {
 pub enum VoiceEvent {
     /// The model is loaded: listening works from now on.
     Ready,
-    /// The service cannot listen (no library, no model, ...); it ignores requests from now on.
+    /// The service cannot listen (no model, ...); it ignores requests from now on.
     Failed(String),
     /// Listening on a microphone started (`true`) or stopped.
     Listening { microphone: String, on: bool },
@@ -83,16 +82,16 @@ pub enum VoiceEvent {
     },
 }
 
-/// Something that turns audio into a phrase index: Vosk with the phrases as its grammar,
-/// sherpa-onnx and the matcher, or a fake in tests.
+/// Something that turns audio into a phrase index: the recognizer and the matcher, or a fake in
+/// tests.
 trait Recognize: Send {
     fn feed(&mut self, samples: &[i16]);
     fn finish(&mut self) -> Heard;
 }
 
-/// sherpa-onnx's recognizer with the phrases its text is matched against.
+/// The recognizer with the phrases its text is matched against.
 struct PhraseRecognizer {
-    recognizer: crate::sherpa::Recognizer,
+    recognizer: Recognizer,
     phrases: Phrases,
 }
 
@@ -103,53 +102,6 @@ impl Recognize for PhraseRecognizer {
 
     fn finish(&mut self) -> Heard {
         matcher::hear(&self.recognizer.finish(), &self.phrases)
-    }
-}
-
-/// Vosk's recognizers: each listens for the phrases only. A phrase with a word the model does not
-/// know can never be heard: logged once.
-fn vosk_recognizers(config: &VoiceConfig) -> Result<MakeRecognizer, Error> {
-    let model = crate::Vosk::load(&config.library_dirs)?.model(&config.model)?;
-    let mut reported: HashSet<String> = HashSet::new();
-    Ok(Box::new(move |phrases: &Phrases| {
-        for (_, phrase) in phrases.iter() {
-            let unknown = model.unknown_words(phrase);
-            if !unknown.is_empty() && reported.insert(phrase.clone()) {
-                log::warn!(
-                    "voice: the speech model does not know {unknown:?}: phrase {phrase:?} will not be heard"
-                );
-            }
-        }
-        let texts: Vec<String> = phrases.iter().map(|(_, p)| p.clone()).collect();
-        Ok(Box::new(VoskRecognizer(model.recognizer(&texts)?)) as Box<dyn Recognize>)
-    }))
-}
-
-/// sherpa-onnx's recognizers, their text matched against the phrases.
-fn sherpa_recognizers(config: &VoiceConfig) -> Result<MakeRecognizer, Error> {
-    let sherpa = Sherpa::load(&config.library_dirs)?;
-    // One thread per decode: a phrase decodes in a fraction of its length, and the game keeps
-    // the other cores.
-    let spec = ModelSpec::detect(&config.model, &config.language, 1)?;
-    let model = sherpa.model(&spec)?;
-    Ok(Box::new(move |phrases: &Phrases| {
-        Ok(Box::new(PhraseRecognizer {
-            recognizer: model.recognizer(),
-            phrases: phrases.clone(),
-        }) as Box<dyn Recognize>)
-    }))
-}
-
-/// Vosk's recognizer: its result is already an index into the phrases it was made with.
-struct VoskRecognizer(crate::vosk::Recognizer);
-
-impl Recognize for VoskRecognizer {
-    fn feed(&mut self, samples: &[i16]) {
-        self.0.feed(samples);
-    }
-
-    fn finish(&mut self) -> Heard {
-        self.0.finish()
     }
 }
 
@@ -197,7 +149,7 @@ impl Mic for Opened {
 }
 
 /// Makes a recognizer for the phrases.
-type MakeRecognizer = Box<dyn FnMut(&Phrases) -> Result<Box<dyn Recognize>, Error> + Send>;
+type MakeRecognizer = Box<dyn Fn(&Phrases) -> Box<dyn Recognize> + Send>;
 /// What the voice thread sets up: recognizers and microphones.
 type Setup = (MakeRecognizer, OpenMicrophone);
 /// Opens a microphone with a gain; it sends its samples to the sink until the result is dropped.
@@ -218,13 +170,12 @@ type Phrases = Arc<Vec<(u32, String)>>;
 pub struct VoiceService {
     requests: Option<Sender<Request>>,
     thread: Option<JoinHandle<()>>,
-    /// sherpa-onnx and the model are loaded (or failed to): the thread then ends quickly.
+    /// The model is loaded (or failed to): the thread then ends quickly.
     set_up: Arc<AtomicBool>,
 }
 
 impl VoiceService {
-    /// Starts the thread, which loads sherpa-onnx and the model (reported as [`VoiceEvent::Ready`]
-    /// or [`VoiceEvent::Failed`]) and then listens for `phrases`: (command id, phrase).
+    /// Starts the thread, which loads the model (reported as [`VoiceEvent::Ready`] or [`VoiceEvent::Failed`]) and then listens for `phrases`: (command id, phrase).
     pub fn start(
         config: VoiceConfig,
         phrases: Vec<(u32, String)>,
@@ -237,13 +188,16 @@ impl VoiceService {
         };
         let setup = move || -> Result<Setup, Error> {
             let started = std::time::Instant::now();
-            let make: MakeRecognizer = match config.engine {
-                Engine::Vosk => vosk_recognizers(&config)?,
-                Engine::Sherpa => sherpa_recognizers(&config)?,
-            };
+            let model = Model::load(&config.model, &config.language)?;
+            let make: MakeRecognizer = Box::new(move |phrases: &Phrases| {
+                let texts = phrases.iter().map(|(_, p)| p.clone()).collect();
+                Box::new(PhraseRecognizer {
+                    recognizer: model.recognizer(texts),
+                    phrases: phrases.clone(),
+                })
+            });
             log::info!(
-                "voice: {} speech model {} loaded in {:?}",
-                config.engine.name(),
+                "voice: speech model {} loaded in {:?}",
                 config.model.display(),
                 started.elapsed()
             );
@@ -316,7 +270,8 @@ impl VoiceService {
     }
 
     /// Starts (`on`) or stops listening on a microphone (its id; empty = the default one).
-    /// Stopping ends the utterance: what was heard comes as [`VoiceEvent::Heard`].
+    /// Stopping ends the utterance after [`POST_ROLL`]: what was heard comes as
+    /// [`VoiceEvent::Heard`].
     pub fn listen(&self, microphone: &str, on: bool) {
         self.send(Request::Listen {
             microphone: microphone.to_string(),
@@ -376,6 +331,8 @@ struct Utterance {
     samples: usize,
     /// Loudest of them.
     peak: u16,
+    /// Listening stopped: when the utterance ends.
+    ends: Option<Instant>,
 }
 
 /// An open microphone.
@@ -468,6 +425,7 @@ impl Worker {
             for mic in self.mics.values_mut() {
                 mic.take_audio();
             }
+            self.finish_ended(Instant::now());
             if self.checked.elapsed() >= CHECK {
                 self.checked = Instant::now();
                 self.check();
@@ -475,7 +433,7 @@ impl Worker {
         }
         self.warm.clear();
         for microphone in self.mics.keys().cloned().collect::<Vec<_>>() {
-            self.stop(&microphone);
+            self.finish(&microphone);
         }
     }
 
@@ -646,6 +604,10 @@ impl Worker {
     }
 
     fn start(&mut self, microphone: String) {
+        // Pressed again right after letting go: a new utterance.
+        if self.ends(&microphone).is_some() {
+            self.finish(&microphone);
+        }
         if self
             .mics
             .get(&microphone)
@@ -653,13 +615,7 @@ impl Worker {
         {
             return;
         }
-        let mut recognizer = match (self.make)(&self.phrases) {
-            Ok(r) => r,
-            Err(e) => {
-                log::error!("voice: {e}");
-                return;
-            }
-        };
+        let mut recognizer = (self.make)(&self.phrases);
         if let Err(e) = self.open_mic(&microphone) {
             log::error!("voice: {e}");
             return;
@@ -673,6 +629,7 @@ impl Worker {
             phrases: self.phrases.clone(),
             samples: 0,
             peak: 0,
+            ends: None,
         });
         let _ = self.events.send(VoiceEvent::Listening {
             microphone,
@@ -680,7 +637,42 @@ impl Worker {
         });
     }
 
+    /// When the utterance on `microphone` ends, if listening stopped.
+    fn ends(&self, microphone: &str) -> Option<Instant> {
+        self.mics.get(microphone)?.utterance.as_ref()?.ends
+    }
+
+    /// Listening stopped: the utterance ends after [`POST_ROLL`], a slip of the button at once.
     fn stop(&mut self, microphone: &str) {
+        let Some(mic) = self.mics.get_mut(microphone) else {
+            return;
+        };
+        mic.take_audio();
+        let Some(u) = &mut mic.utterance else {
+            return;
+        };
+        if u.samples < MIN_SAMPLES {
+            self.finish(microphone);
+        } else if u.ends.is_none() {
+            u.ends = Some(Instant::now() + POST_ROLL);
+        }
+    }
+
+    /// Ends the utterances whose time has come.
+    fn finish_ended(&mut self, now: Instant) {
+        let ended: Vec<String> = self
+            .mics
+            .keys()
+            .filter(|m| self.ends(m).is_some_and(|at| at <= now))
+            .cloned()
+            .collect();
+        for microphone in ended {
+            self.finish(&microphone);
+        }
+    }
+
+    /// Ends the utterance and reports what was heard.
+    fn finish(&mut self, microphone: &str) {
         let Some(mic) = self.mics.get_mut(microphone) else {
             return;
         };

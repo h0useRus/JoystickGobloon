@@ -84,8 +84,7 @@ impl Rig {
         let refused: Unplugged = Arc::default();
         let (h, a, f) = (reports.clone(), attempts.clone(), refused.clone());
         let setup = move || -> Result<Setup, Error> {
-            let make: MakeRecognizer =
-                Box::new(|_| Ok(Box::new(Fake { said: None }) as Box<dyn Recognize>));
+            let make: MakeRecognizer = Box::new(|_| Box::new(Fake { said: None }));
             let open: OpenMicrophone = Box::new(move |microphone, gain, sink| {
                 *a.lock().unwrap() += 1;
                 if microphone == "broken"
@@ -353,6 +352,36 @@ fn a_word_started_before_the_press_is_heard() {
     rig.service.listen("", false);
     rig.opened("", false);
     assert_eq!(rig.next(), heard(Some(3), 3, 1.0));
+}
+
+#[test]
+fn a_word_ending_after_the_button_is_heard() {
+    let rig = Rig::new(&[(1, "a"), (2, "b")]);
+    rig.service.listen("", true);
+    rig.opened("", true);
+    rig.say("", 0, 0, MIN_SAMPLES);
+    rig.service.listen("", false);
+    std::thread::sleep(POST_ROLL / 3);
+    rig.say("", 2, 100, 1_000);
+    rig.opened("", false);
+    assert_eq!(rig.next(), heard(Some(2), 2, 1.0));
+}
+
+#[test]
+fn pressing_again_right_away_starts_a_new_utterance() {
+    let rig = Rig::new(&[(1, "a"), (2, "b")]);
+    rig.service.listen("", true);
+    rig.opened("", true);
+    rig.say("", 1, 100, MIN_SAMPLES);
+    rig.service.listen("", false);
+    rig.service.listen("", true);
+    rig.opened("", false);
+    assert_eq!(rig.next(), heard(Some(1), 1, 1.0));
+    rig.opened("", true);
+    rig.say("", 2, 100, MIN_SAMPLES);
+    rig.service.listen("", false);
+    rig.opened("", false);
+    assert_eq!(rig.next(), heard(Some(2), 2, 1.0));
 }
 
 #[test]

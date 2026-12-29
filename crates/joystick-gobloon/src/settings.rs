@@ -100,13 +100,8 @@ pub struct Settings {
     /// Voice commands are on. Off: the Voice tab of the Devices page is gone, voice-input
     /// actions do nothing and no speech model is loaded.
     pub voice_on: bool,
-    /// Speech recognizer of voice commands: "vosk" (listens only for the phrases) or "sherpa"
-    /// (sherpa-onnx, writes down any speech).
-    pub voice_engine: String,
     /// Language voice commands are spoken in (a speech model's); empty = the program's.
     pub voice_language: String,
-    /// Speech model size: "small" (less memory) or "large" (more accurate).
-    pub voice_model_size: String,
     /// Who speaks text to speech actions: "system" (the system's voice, for every action) or
     /// "piper" (Piper voices downloaded in the settings).
     pub tts_engine: String,
@@ -437,10 +432,8 @@ impl Default for Settings {
             curve_presets: Vec::new(),
             warn_gremlin_format: true,
             voice_on: true,
-            voice_engine: "vosk".into(),
             tts_engine: "system".into(),
             voice_language: String::new(),
-            voice_model_size: "small".into(),
             tts_voice: String::new(),
             voice_gain: 1.0,
             voice_min_confidence: 0.5,
