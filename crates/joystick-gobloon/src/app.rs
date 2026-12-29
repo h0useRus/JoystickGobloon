@@ -3592,8 +3592,13 @@ impl eframe::App for JoystickGobloonApp {
             star: &self.i18n.tr("star-open"),
             later: &self.i18n.tr("star-later"),
         };
-        // Above the status bar.
-        self.star.show(ctx, 24.0, settings_view::REPO_URL, &texts);
+        // Not while a press is being recorded: a click on the box would become the input (as a
+        // modifier it would block the left mouse button everywhere). Above the status bar.
+        let capturing = crate::key_capture::recording(ctx)
+            || (self.show_modifiers && self.modifiers_window.capturing());
+        if !capturing {
+            self.star.show(ctx, 24.0, settings_view::REPO_URL, &texts);
+        }
         self.unsaved_dialog(ctx);
         self.switch_dialogs(ctx);
         self.gremlin_dialog(ctx);
