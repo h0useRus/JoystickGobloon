@@ -22,6 +22,36 @@ fn fake_decode(audio: &[i16]) -> Heard {
     }
 }
 
+/// Hears like [`fake_decode`], taking `slow` for it; counts its loads.
+struct FakeSpeech {
+    slow: Arc<Mutex<Duration>>,
+    loads: Arc<Mutex<usize>>,
+    /// Loading fails.
+    broken: Arc<AtomicBool>,
+    loaded: bool,
+}
+
+impl Recognize for FakeSpeech {
+    fn load(&mut self) -> Result<(), Error> {
+        if self.broken.load(Ordering::Acquire) {
+            return Err(Error::Model("gone".into()));
+        }
+        if !self.loaded {
+            *self.loads.lock().unwrap() += 1;
+        }
+        self.loaded = true;
+        Ok(())
+    }
+    fn unload(&mut self) {
+        self.loaded = false;
+    }
+    fn hear(&mut self, audio: &[i16], _: &Phrases) -> Heard {
+        let time = *self.slow.lock().unwrap();
+        std::thread::sleep(time);
+        fake_decode(if self.loaded { audio } else { &[] })
+    }
+}
+
 /// A microphone that closes when dropped: its sink leaves `Sinks`.
 struct FakeMic(String, Sinks, Unplugged, Reports);
 
@@ -55,7 +85,14 @@ struct Rig {
     gains: Arc<Mutex<Vec<f32>>>,
     /// How long decoding an utterance takes.
     slow: Arc<Mutex<Duration>>,
+    /// How often the model was loaded.
+    loads: Arc<Mutex<usize>>,
+    /// The model cannot be loaded.
+    broken: Arc<AtomicBool>,
 }
+
+/// How long the model stays loaded in tests.
+const IDLE: Duration = Duration::from_millis(500);
 
 impl Rig {
     fn new(phrases: &[(u32, &str)]) -> Self {
@@ -78,13 +115,16 @@ impl Rig {
         let refused: Unplugged = Arc::default();
         let (h, a, f) = (reports.clone(), attempts.clone(), refused.clone());
         let slow: Arc<Mutex<Duration>> = Arc::default();
-        let takes = slow.clone();
+        let loads: Arc<Mutex<usize>> = Arc::default();
+        let broken: Arc<AtomicBool> = Arc::default();
+        let mut speech = FakeSpeech {
+            slow: slow.clone(),
+            loads: loads.clone(),
+            broken: broken.clone(),
+            loaded: false,
+        };
         let setup = move || -> Result<Setup, Error> {
-            let decode: Decode = Box::new(move |audio, _| {
-                let time = *takes.lock().unwrap();
-                std::thread::sleep(time);
-                fake_decode(audio)
-            });
+            speech.load()?;
             let open: OpenMicrophone = Box::new(move |microphone, gain, sink| {
                 *a.lock().unwrap() += 1;
                 if microphone == "broken"
@@ -98,7 +138,7 @@ impl Rig {
                 let mic = FakeMic(microphone.to_string(), s.clone(), u.clone(), h.clone());
                 Ok(Box::new(mic) as Box<dyn Mic>)
             });
-            Ok((decode, open))
+            Ok((Box::new(speech), open))
         };
         let phrases = phrases.iter().map(|(id, p)| (*id, p.to_string())).collect();
         let settings = Settings {
@@ -106,7 +146,7 @@ impl Rig {
             min_confidence: 0.5,
             keep_open,
         };
-        let service = VoiceService::spawn(setup, settings, phrases, tx);
+        let service = VoiceService::spawn(setup, settings, IDLE, phrases, tx);
         let rig = Self {
             service,
             events,
@@ -117,6 +157,8 @@ impl Rig {
             attempts,
             gains,
             slow,
+            loads,
+            broken,
         };
         assert_eq!(rig.next(), VoiceEvent::Ready);
         rig
@@ -284,6 +326,7 @@ fn dropping_does_not_wait_for_the_model() {
             min_confidence: 0.5,
             keep_open: false,
         },
+        IDLE,
         Vec::new(),
         tx,
     );
@@ -315,6 +358,7 @@ fn a_failed_setup_is_reported() {
             min_confidence: 0.5,
             keep_open: true,
         },
+        IDLE,
         Vec::new(),
         tx,
     );
@@ -427,6 +471,59 @@ fn a_press_before_the_group_opened_hears_what_is_in_it() {
     rig.service.listen("", false);
     rig.opened("", false);
     assert_eq!(rig.next(), heard(Some(9), 1, 1.0), "attack, in the group");
+}
+
+#[test]
+fn the_model_is_in_memory_only_around_commands() {
+    let rig = Rig::new(&[(1, "a")]);
+    let loads = || *rig.loads.lock().unwrap();
+    assert_eq!(rig.utterance("", 1, 100), heard(Some(1), 1, 1.0));
+    assert_eq!(rig.utterance("", 1, 100), heard(Some(1), 1, 1.0));
+    assert_eq!(loads(), 1, "still loaded for the second command");
+    std::thread::sleep(IDLE * 2);
+    assert_eq!(rig.utterance("", 1, 100), heard(Some(1), 1, 1.0));
+    assert_eq!(loads(), 2, "unloaded in between");
+}
+
+#[test]
+fn the_model_stays_while_the_button_is_held() {
+    let rig = Rig::new(&[(1, "a")]);
+    rig.service.listen("", true);
+    std::thread::sleep(IDLE * 3);
+    rig.say("", 1, 100, MIN_SAMPLES);
+    rig.service.listen("", false);
+    while rig.next() != heard(Some(1), 1, 1.0) {}
+    assert_eq!(*rig.loads.lock().unwrap(), 1);
+}
+
+#[test]
+fn a_model_that_does_not_load_again_is_reported_once() {
+    let rig = Rig::new(&[(1, "a")]);
+    std::thread::sleep(IDLE * 2);
+    rig.broken.store(true, Ordering::Release);
+    let press = || {
+        rig.service.listen("", true);
+        std::thread::sleep(Duration::from_millis(50));
+        rig.say("", 1, 100, MIN_SAMPLES);
+        rig.service.listen("", false);
+        let mut events = Vec::new();
+        while !matches!(events.last(), Some(VoiceEvent::Heard { .. })) {
+            events.push(rig.next());
+        }
+        events
+    };
+    let failed = |events: &[VoiceEvent]| {
+        let failed = |e: &&VoiceEvent| matches!(e, VoiceEvent::Failed(_));
+        events.iter().filter(failed).count()
+    };
+    let first = press();
+    assert_eq!(failed(&first), 1);
+    assert_eq!(first.last(), Some(&heard(None, 0, 0.0)));
+    assert_eq!(failed(&press()), 0);
+    rig.broken.store(false, Ordering::Release);
+    let works = press();
+    assert!(works.contains(&VoiceEvent::Ready));
+    assert_eq!(works.last(), Some(&heard(Some(1), 1, 1.0)));
 }
 
 #[test]

@@ -185,7 +185,8 @@ branch (16.x) - read it for behavior. Work on ONE crate per session.
   words of the language: the models write digits or words as they like), confidence lowered when
   two phrases are close; models.rs = one model per language (en + ru and de + fr share one; .tzf.gz from tinyasr's repository
   at the vendored `COMMIT`, SHA-256 pinned), downloaded into `<data dir>/voice`; service.rs = `VoiceService` (a
-  second thread decodes, so audio and presses never wait for it)
+  second thread decodes, so audio and presses never wait for it; the model unloads after `MODEL_IDLE` = 60 s without a
+  command and loads again at the press)
   thread below normal priority (keeps the profile's microphones open by default: some are silent 1-2 s after
   opening). Profile side: gob-core voice.rs (`VOICE_GUID`, input type `voice`, `<voice-commands>`, action
   `voice-input`); engine `Output::voice_listen` + `Engine::voice_command`. Example `speech_bench` (load time,

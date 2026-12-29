@@ -2,10 +2,11 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use gob_core::{Action, Profile};
+use gob_core::{Action, InputBinding, Profile};
 use gob_gremlin::{ImportReport, Warning};
 use gob_i18n::I18n;
 
@@ -26,14 +27,68 @@ pub struct LoadedProfile {
     pub autosave: Option<PathBuf>,
     /// Edited since the copy was last written: when.
     pub autosave_after: Option<Instant>,
-    undo: Vec<Profile>,
-    redo: Vec<Profile>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
     last_checkpoint: Option<Instant>,
 }
 
 /// Edits closer together than this form one undo step (typing, dragging).
 const COALESCE: Duration = Duration::from_millis(700);
 const UNDO_LIMIT: usize = 100;
+
+/// A profile as it was, for undo and redo. Its actions and bindings, nearly all of a profile, are
+/// shared with the step before: an edit changes a few of them, so a step is small.
+struct Step {
+    actions: Vec<Arc<Action>>,
+    inputs: Vec<Arc<InputBinding>>,
+    /// The rest; `library` and `inputs` are empty.
+    rest: Profile,
+}
+
+impl Step {
+    /// `profile` as it is now, sharing what `before` holds already.
+    fn new(profile: &mut Profile, before: Option<&Self>) -> Self {
+        // Taken out for the moment, so the copy of the rest is small.
+        let library = std::mem::take(&mut profile.library);
+        let bindings = std::mem::take(&mut profile.inputs);
+        let step = Self {
+            actions: share(&library, before.map_or(&[], |b| &b.actions)),
+            inputs: share(&bindings, before.map_or(&[], |b| &b.inputs)),
+            rest: profile.clone(),
+        };
+        profile.library = library;
+        profile.inputs = bindings;
+        step
+    }
+
+    fn restore(self) -> Profile {
+        let mut profile = self.rest;
+        profile.library = self.actions.into_iter().map(Arc::unwrap_or_clone).collect();
+        profile.inputs = self.inputs.into_iter().map(Arc::unwrap_or_clone).collect();
+        profile
+    }
+}
+
+/// `items`, each the one of `before` where that is the same. Both keep their order apart from
+/// what was added, removed or moved, so the next one is nearly always the match.
+fn share<T: Clone + PartialEq>(items: &[T], before: &[Arc<T>]) -> Vec<Arc<T>> {
+    /// How far past the expected place the match is looked for: a few added or removed at once.
+    const AHEAD: usize = 16;
+    let mut next = 0;
+    let mut shared = Vec::with_capacity(items.len());
+    for item in items {
+        let ahead = before.iter().enumerate().skip(next).take(AHEAD);
+        let found = ahead.into_iter().find(|(_, b)| ***b == *item);
+        shared.push(match found {
+            Some((i, b)) => {
+                next = i + 1;
+                b.clone()
+            }
+            None => Arc::new(item.clone()),
+        });
+    }
+    shared
+}
 
 impl LoadedProfile {
     pub fn new(profile: Profile, path: Option<PathBuf>) -> Self {
@@ -55,7 +110,8 @@ impl LoadedProfile {
     /// Call before editing: remembers the current state for undo.
     pub fn checkpoint(&mut self) {
         if self.last_checkpoint.is_none_or(|t| t.elapsed() > COALESCE) {
-            self.undo.push(self.profile.clone());
+            let step = Step::new(&mut self.profile, self.undo.last());
+            self.undo.push(step);
             if self.undo.len() > UNDO_LIMIT {
                 self.undo.remove(0);
             }
@@ -76,8 +132,9 @@ impl LoadedProfile {
         let Some(previous) = self.undo.pop() else {
             return false;
         };
-        self.redo
-            .push(std::mem::replace(&mut self.profile, previous));
+        let now = Step::new(&mut self.profile, Some(&previous));
+        self.redo.push(now);
+        self.profile = previous.restore();
         self.last_checkpoint = None;
         self.refresh();
         true
@@ -87,7 +144,9 @@ impl LoadedProfile {
         let Some(next) = self.redo.pop() else {
             return false;
         };
-        self.undo.push(std::mem::replace(&mut self.profile, next));
+        let now = Step::new(&mut self.profile, Some(&next));
+        self.undo.push(now);
+        self.profile = next.restore();
         self.last_checkpoint = None;
         self.refresh();
         true
@@ -203,5 +262,56 @@ mod tests {
         assert!(!lp.can_redo(), "a new edit clears redo");
         assert!(lp.undo());
         assert_eq!(lp.profile.modes.len(), 3);
+    }
+
+    /// A profile with `n` actions, the way the tests change it.
+    fn with_actions(n: usize) -> Profile {
+        let mut profile = Profile::default();
+        for i in 0..n {
+            profile.library.push(Action::new_root());
+            profile.library[i].id = format!("action-{i}");
+        }
+        profile
+    }
+
+    #[test]
+    fn steps_restore_the_profile_and_share_what_is_the_same() {
+        let first = with_actions(100);
+        let mut second = first.clone();
+        second.library.remove(10);
+        second.library.insert(50, Action::new_root());
+        second.library[70].kind = "other".into();
+        second.add_mode("A", None);
+
+        let before = Step::new(&mut first.clone(), None);
+        let mut now = second.clone();
+        let after = Step::new(&mut now, Some(&before));
+        assert_eq!(now, second, "taking a step leaves the profile alone");
+        let shared = |a: &&Arc<Action>| before.actions.iter().any(|b| Arc::ptr_eq(a, b));
+        assert_eq!(after.actions.iter().filter(shared).count(), 98);
+        assert_eq!(after.restore(), second);
+        assert_eq!(before.restore(), first);
+    }
+
+    #[test]
+    fn undo_and_redo_go_through_every_state() {
+        let mut lp = LoadedProfile::new(with_actions(5), None);
+        let mut states = vec![lp.profile.clone()];
+        for i in 0..4 {
+            lp.last_checkpoint = None;
+            lp.checkpoint();
+            lp.profile.library.remove(i % 2);
+            lp.refresh();
+            states.push(lp.profile.clone());
+        }
+        for state in states.iter().rev().skip(1) {
+            assert!(lp.undo());
+            assert_eq!(&lp.profile, state);
+        }
+        for state in &states[1..] {
+            assert!(lp.redo());
+            assert_eq!(&lp.profile, state);
+        }
+        assert!(!lp.can_redo());
     }
 }

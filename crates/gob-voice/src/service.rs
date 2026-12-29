@@ -3,8 +3,9 @@
 //! open, see [`VoiceConfig::keep_open`]) and collects each utterance until shortly after listening
 //! stops ([`POST_ROLL`]). A second thread decodes and reports them in turn, so audio and button
 //! presses are never kept waiting by it. Nothing on the caller's thread waits for audio or the
-//! model. A kept-open microphone that stops working (a headset reconnecting) is opened again as
-//! soon as it is back.
+//! model. The model is in memory only around commands: it loads again at the press, while the user
+//! speaks, and goes after a quiet while ([`MODEL_IDLE`]). A kept-open microphone that stops
+//! working (a headset reconnecting) is opened again as soon as it is back.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -53,6 +54,10 @@ const POST_ROLL: Duration = Duration::from_millis(300);
 /// closed a group) before the next utterance is decoded.
 const SETTLE: Duration = Duration::from_millis(60);
 
+/// The speech model not needed this long is unloaded (it takes about 50 MB); the next press loads
+/// it again, in a fraction of a second.
+const MODEL_IDLE: Duration = Duration::from_secs(60);
+
 /// What the service needs to run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VoiceConfig {
@@ -75,7 +80,8 @@ pub struct VoiceConfig {
 pub enum VoiceEvent {
     /// The model is loaded: listening works from now on.
     Ready,
-    /// The service cannot listen (no model, ...); it ignores requests from now on.
+    /// The service cannot listen: no model (it ignores requests from now on), or the model could
+    /// not be loaded again for a press (the next press tries, [`VoiceEvent::Ready`] says it works).
     Failed(String),
     /// Listening on a microphone started (`true`) or stopped.
     Listening { microphone: String, on: bool },
@@ -90,7 +96,52 @@ pub enum VoiceEvent {
 
 /// Turns an utterance's audio into an index into the phrases: the recognizer and the matcher, or a
 /// fake in tests.
-type Decode = Box<dyn Fn(&[i16], &Phrases) -> Heard + Send>;
+trait Recognize: Send {
+    /// Gets ready to hear (loads the model); nothing when it is.
+    fn load(&mut self) -> Result<(), Error>;
+    /// Lets go of what [`Recognize::load`] took.
+    fn unload(&mut self);
+    /// Nothing is heard while not loaded.
+    fn hear(&mut self, audio: &[i16], phrases: &Phrases) -> Heard;
+}
+
+/// The speech model, while it is loaded.
+struct Speech {
+    folder: PathBuf,
+    language: String,
+    model: Option<Model>,
+}
+
+impl Recognize for Speech {
+    fn load(&mut self) -> Result<(), Error> {
+        if self.model.is_none() {
+            let started = Instant::now();
+            self.model = Some(Model::load(&self.folder, &self.language)?);
+            log::debug!(
+                "voice: speech model {} loaded in {:?}",
+                self.folder.display(),
+                started.elapsed()
+            );
+        }
+        Ok(())
+    }
+
+    fn unload(&mut self) {
+        if self.model.take().is_some() {
+            log::debug!("voice: speech model unloaded after a quiet while");
+        }
+    }
+
+    fn hear(&mut self, audio: &[i16], phrases: &Phrases) -> Heard {
+        let texts: Vec<String> = phrases.iter().map(|(_, p)| p.clone()).collect();
+        let text = self
+            .model
+            .as_ref()
+            .map(|m| m.recognize(audio, &texts))
+            .unwrap_or_default();
+        matcher::hear(&text, phrases, &self.language)
+    }
+}
 
 /// How an open microphone is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,7 +187,7 @@ impl Mic for Opened {
 }
 
 /// What the voice thread sets up: decoding and microphones.
-type Setup = (Decode, OpenMicrophone);
+type Setup = (Box<dyn Recognize>, OpenMicrophone);
 /// Opens a microphone with a gain; it sends its samples to the sink until the result is dropped.
 type OpenMicrophone =
     Box<dyn FnMut(&str, f32, Box<dyn FnMut(&[i16]) + Send>) -> Result<Box<dyn Mic>, Error> + Send>;
@@ -174,18 +225,14 @@ impl VoiceService {
             keep_open: config.keep_open,
         };
         let setup = move || -> Result<Setup, Error> {
-            let started = std::time::Instant::now();
-            let model = Model::load(&config.model, &config.language)?;
-            log::info!(
-                "voice: speech model {} loaded in {:?}",
-                config.model.display(),
-                started.elapsed()
-            );
-            let decode: Decode = Box::new(move |audio: &[i16], phrases: &Phrases| {
-                let texts: Vec<String> = phrases.iter().map(|(_, p)| p.clone()).collect();
-                let text = model.recognize(audio, &texts);
-                matcher::hear(&text, phrases, model.language())
-            });
+            // Loaded now to say at once when it cannot be.
+            let mut speech = Speech {
+                folder: config.model,
+                language: config.language,
+                model: None,
+            };
+            speech.load()?;
+            log::info!("voice: speech model {} works", speech.folder.display());
             // Chosen microphones already reported missing: said once, not on every reopen.
             let mut reported = HashSet::new();
             let open: OpenMicrophone = Box::new(move |microphone, gain, sink| {
@@ -204,14 +251,15 @@ impl VoiceService {
                     looked: Instant::now(),
                 }) as Box<dyn Mic>)
             });
-            Ok((decode, open))
+            Ok((Box::new(speech), open))
         };
-        Self::spawn(setup, settings, phrases, events)
+        Self::spawn(setup, settings, MODEL_IDLE, phrases, events)
     }
 
     fn spawn(
         setup: impl FnOnce() -> Result<Setup, Error> + Send + 'static,
         settings: Settings,
+        idle: Duration,
         phrases: Vec<(u32, String)>,
         events: Sender<VoiceEvent>,
     ) -> Self {
@@ -225,14 +273,18 @@ impl VoiceService {
             .spawn(move || {
                 crate::platform::lower_priority();
                 match setup() {
-                    Ok((decode, open)) => {
+                    Ok((speech, open)) => {
                         done.store(true, Ordering::Release);
                         let phrases = Arc::new(phrases);
                         let latest = Arc::new(Mutex::new(phrases.clone()));
                         let pending = Arc::new(AtomicUsize::new(0));
+                        let speaking = Arc::new(());
                         let (jobs, queue) = mpsc::channel();
                         let decoder = Decoder {
-                            decode,
+                            speech,
+                            idle,
+                            speaking: speaking.clone(),
+                            failed: false,
                             min_confidence: settings.min_confidence,
                             events: events.clone(),
                             latest: latest.clone(),
@@ -253,6 +305,7 @@ impl VoiceService {
                         }
                         let worker = Worker {
                             jobs,
+                            speaking,
                             pending,
                             latest,
                             open,
@@ -353,6 +406,8 @@ struct Utterance {
     peak: u16,
     /// Listening stopped: when the utterance ends.
     ends: Option<Instant>,
+    /// While it lives the decoder keeps the model ([`Decoder::speaking`]).
+    _speaking: Arc<()>,
 }
 
 /// An open microphone.
@@ -391,9 +446,23 @@ impl OpenMic {
     }
 }
 
+/// What the decoder is asked to do.
+enum Job {
+    /// Somebody starts to speak: the model will be needed.
+    Load,
+    Decode(Utterance),
+}
+
 /// Decodes utterances one after the other, on a thread of its own.
 struct Decoder {
-    decode: Decode,
+    speech: Box<dyn Recognize>,
+    /// How long the model stays loaded with nothing to do.
+    idle: Duration,
+    /// Shared with every utterance: more than this one = somebody speaks, however long, and the
+    /// model stays loaded.
+    speaking: Arc<()>,
+    /// The model did not load the last time (reported once).
+    failed: bool,
     min_confidence: f32,
     events: Sender<VoiceEvent>,
     latest: Arc<Mutex<Phrases>>,
@@ -402,18 +471,54 @@ struct Decoder {
 }
 
 impl Decoder {
-    fn run(&self, queue: &Receiver<Utterance>) {
-        for utterance in queue {
+    fn run(mut self, queue: &Receiver<Job>) {
+        loop {
+            let job = match queue.recv_timeout(self.idle) {
+                Ok(job) => job,
+                // The worker holds one too.
+                Err(RecvTimeoutError::Timeout) if Arc::strong_count(&self.speaking) > 2 => {
+                    continue;
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    self.speech.unload();
+                    // Nothing to unload any more: sleep until there is something to do.
+                    match queue.recv() {
+                        Ok(job) => job,
+                        Err(_) => return,
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+            };
             if self.quit.load(Ordering::Acquire) {
                 return;
             }
-            self.report(utterance);
-            self.pending.fetch_sub(1, Ordering::AcqRel);
+            self.load();
+            if let Job::Decode(utterance) = job {
+                self.report(utterance);
+                self.pending.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+    }
+
+    /// Loads the model unless it is loaded; says when it stops or starts to work.
+    fn load(&mut self) {
+        match self.speech.load() {
+            Ok(()) if self.failed => {
+                self.failed = false;
+                let _ = self.events.send(VoiceEvent::Ready);
+            }
+            Ok(()) => {}
+            Err(e) if !self.failed => {
+                self.failed = true;
+                log::error!("voice commands do not work: {e}");
+                let _ = self.events.send(VoiceEvent::Failed(e.to_string()));
+            }
+            Err(_) => {}
         }
     }
 
     /// Reports what was said in `u`.
-    fn report(&self, u: Utterance) {
+    fn report(&mut self, u: Utterance) {
         let phrases = if u.follows {
             self.latest
                 .lock()
@@ -422,7 +527,7 @@ impl Decoder {
         } else {
             u.phrases
         };
-        let heard = (self.decode)(&u.audio, &phrases);
+        let heard = self.speech.hear(&u.audio, &phrases);
         if self.quit.load(Ordering::Acquire) {
             return;
         }
@@ -451,9 +556,10 @@ impl Decoder {
 }
 
 struct Worker {
-    /// Utterances to decode.
-    jobs: Sender<Utterance>,
-    /// How many of them are not reported yet.
+    jobs: Sender<Job>,
+    /// Given to every utterance ([`Decoder::speaking`]).
+    speaking: Arc<()>,
+    /// How many utterances are not reported yet.
     pending: Arc<AtomicUsize>,
     /// `phrases`, for the decoder.
     latest: Arc<Mutex<Phrases>>,
@@ -711,6 +817,7 @@ impl Worker {
             log::error!("voice: {e}");
             return;
         }
+        let _ = self.jobs.send(Job::Load);
         let mic = self.mics.get_mut(&microphone).expect("just opened");
         mic.take_audio();
         mic.utterance = Some(Utterance {
@@ -720,6 +827,7 @@ impl Worker {
             samples: 0,
             peak: 0,
             ends: None,
+            _speaking: self.speaking.clone(),
         });
         let _ = self.events.send(VoiceEvent::Listening {
             microphone,
@@ -793,7 +901,7 @@ impl Worker {
             );
         }
         self.pending.fetch_add(1, Ordering::AcqRel);
-        let _ = self.jobs.send(u);
+        let _ = self.jobs.send(Job::Decode(u));
     }
 }
 

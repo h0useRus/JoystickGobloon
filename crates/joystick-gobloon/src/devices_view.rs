@@ -42,6 +42,34 @@ enum Kind {
 /// Input kind and its 1-based id, as in Gremlin profiles.
 type Key = (Kind, u32);
 
+/// The Voice tab's list: commands and groups in tree order with their depth, without what is in a
+/// folded group, then the `bound` ones that are no command any more (their bindings are left).
+fn voice_order(
+    profile: &Profile,
+    folded: &std::collections::HashSet<u32>,
+    bound: impl Iterator<Item = Key>,
+) -> Vec<(Key, usize)> {
+    let mut hidden_below: Option<usize> = None;
+    let mut order = Vec::new();
+    for (depth, c) in profile.voice_tree() {
+        if hidden_below.is_some_and(|d| depth > d) {
+            continue;
+        }
+        hidden_below = (c.group && folded.contains(&c.id)).then_some(depth);
+        order.push(((Kind::Voice, c.id), depth));
+    }
+    let gone = bound.filter(|k| k.0 != Kind::Voice || profile.voice_command(k.1).is_none());
+    order.extend(gone.map(|k| (k, 0)));
+    order
+}
+
+/// Unfolds the groups command or group `id` is in, so the list shows it.
+fn reveal_voice(profile: &Profile, folded: &mut std::collections::HashSet<u32>, id: u32) {
+    for group in profile.voice_groups_of(id) {
+        folded.remove(&group.id);
+    }
+}
+
 /// How far each level of voice groups is indented on the Voice tab.
 const VOICE_INDENT: f32 = 18.0;
 
@@ -797,23 +825,10 @@ impl DevicesView {
                     .show(ui, |ui| {
                         let order: Vec<(Key, usize)> = match (is_voice(tab), profile) {
                             (true, Some(p)) => {
-                                let mut hidden_below: Option<usize> = None;
-                                let mut order = Vec::new();
-                                for (depth, c) in p.profile.voice_tree() {
-                                    if hidden_below.is_some_and(|d| depth > d) {
-                                        continue;
-                                    }
-                                    hidden_below = (c.group && self.voice_folded.contains(&c.id))
-                                        .then_some(depth);
-                                    order.push(((Kind::Voice, c.id), depth));
+                                if let Some((_, (Kind::Voice, id))) = &self.scroll_to {
+                                    reveal_voice(&p.profile, &mut self.voice_folded, *id);
                                 }
-                                // Bindings of commands that are gone are still listed.
-                                for key in rows.keys() {
-                                    if !order.iter().any(|(k, _)| k == key) {
-                                        order.push((*key, 0));
-                                    }
-                                }
-                                order
+                                voice_order(&p.profile, &self.voice_folded, rows.keys().copied())
                             }
                             _ => rows.keys().map(|k| (*k, 0)).collect(),
                         };
@@ -1198,8 +1213,10 @@ impl DevicesView {
         }
     }
 
-    /// Selects voice command or group `key` alone (the next frame finds it in the list).
+    /// Selects voice command or group `key` alone (the next frame finds it in the list, and
+    /// unfolds the groups it is in).
     fn select_voice(&mut self, key: Key) {
+        self.scroll_to = Some((gob_core::VOICE_GUID.to_string(), key));
         self.selected_input
             .insert(gob_core::VOICE_GUID.to_string(), key);
         self.voice_picked = vec![key.1];
